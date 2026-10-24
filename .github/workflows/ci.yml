@@ -11,8 +11,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # Icarus, Verilator, Yosys, GTKWave at recent versions (apt versions on the runner are older than the ones verified in SIM_FLOW.md)
+      # Icarus, Verilator, Yosys, GTKWave at recent versions (apt versions on the runner are older than the ones verified in SIM_FLOW.md).
+      # Pinned to one nightly release for reproducibility (tag exists upstream; its tool versions are not yet checked against
+      # scripts/check_toolchain.sh minimums — the first CI run does that). Bump deliberately, never use "latest".
       - uses: YosysHQ/setup-oss-cad-suite@v3
+        with:
+          version: "2026-10-23"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

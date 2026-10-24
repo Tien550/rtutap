@@ -77,6 +77,14 @@ last character's start-bit timestamp and adds `char_bits × bit_time` (from LINE
 emitted at the t3.5 expiry (or when the next character arrives), always *before* the next SOF, and carries the
 earlier timestamp.
 
+**Accuracy of the EOF / TX_DONE timestamp (received frames).** The EOF timestamp is
+`last start edge + char_bits × bit_time`, where `bit_time` comes from the *local* BAUD_CFG, not from the remote
+transmitter. If the remote clock is off by *e* (fractional), the true character time differs by `e × char_bits` bit times,
+so the error of the EOF timestamp grows linearly with the remote baud offset: about `e × char_bits` bit times, i.e. for
+an 11-bit character a 2 % offset gives ≈ 0.2 bit time (0.22 exactly; ≈ 23 µs at 9600 baud). The error is confined to
+that last character (the start-edge timestamp itself is exact) and does not accumulate over the frame.
+TX_DONE is not affected: our own transmitter uses the local bit time.
+
 ## Ordering and 40-bit wrap
 
 - Words are delivered in emission order. Timestamps are non-decreasing in that order, except across a
