@@ -61,3 +61,11 @@ Thumbs.db
 
 # Per-project step logs written by the ag32-build-flash skill
 build_logs/
+
+# ---- Phase 1 synthesis-only trial: rtl/ modules are copied into logic/ by run_synth.ps1 ----
+platform/ag32/trial/ag32_uart_synth/logic/baud_gen.v
+platform/ag32/trial/ag32_uart_synth/logic/uart_rx.v
+platform/ag32/trial/ag32_uart_synth/logic/uart_tx.v
+# generated top-level files of the synth trial (sources: uart_synth.ve, logic/uart_synth_ip.v, logic/ahb2apb.v)
+platform/ag32/trial/ag32_uart_synth/logic/uart_synth.*
+!platform/ag32/trial/ag32_uart_synth/logic/uart_synth_ip.v

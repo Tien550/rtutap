@@ -42,3 +42,31 @@ Source: `rtl/baud_gen.v`, `rtl/uart_rx.v`, `rtl/uart_tx.v`. Tests: `tb/baud_gen/
   first failing offset **−4.0 … −4.5 % (remote faster)** and **+4.5 … +5.5 % (remote slower)**. Requirement: ±2.5 %.
   Reports are written to `$RTUTAP_CACHE/reports/uart_rx_offset_*.txt` by the sweep test.
 - Synthesis estimate (generic Yosys LUT4): baud_gen 83 LUT4 / 33 FF, uart_rx 50 LUT4 / 41 FF, uart_tx 54 LUT4 / 34 FF.
+
+## Real synthesis (native AG32 flow: Yosys 0.61 + Supra, build only, 2026-10-24)
+
+`platform/ag32/trial/ag32_uart_synth/run_synth.ps1` builds five variants of a throwaway IP (probe bridge + a register file
+that keeps all outputs observable) through the `ag32-build-flash` skill without `-Flash`. A module's cost is the
+difference to its baseline; the read-back mux / sticky flags of its outputs are included (rx about 12-15 LUT4 and 14 FF,
+tx about 3-4 LUT4 and 1 FF, baud_gen about 1 LUT4 and 1-3 FF), so the "module only" column is an estimate.
+
+| Variant | LUT4 | FF | Fmax (100 MHz constraint) |
+|---|---|---|---|
+| 0 bridge + registers (baseline) | 69 | 132 | 164.6 MHz |
+| 1 + baud_gen | 104 | 168 | 171.0 MHz |
+| 3 + baud_gen + uart_rx | 168 | 222 | 130.5 MHz |
+| 5 + baud_gen + uart_tx | 154 | 203 | 163.5 MHz |
+| 7 all three | 227 | 257 | 126.2 MHz |
+
+| Module | generic Yosys (`make synth`) | native, differential | native, module only (est.) | native / generic |
+|---|---|---|---|---|
+| baud_gen | 83 LUT4 / 33 FF | 35 / 36 | about 34 / 35 | 0.41 (LUT4), 1.06 (FF) |
+| uart_rx | 50 / 41 | 64 / 54 | about 50 / 40 | about 1.0 |
+| uart_tx | 54 / 34 | 50 / 35 | about 46 / 34 | about 0.85 |
+| all three | 187 / 108 | 158 / 125 | about 135 / 108 | 0.84 incl. interface, 0.72 net |
+
+- The native flow maps the 32-bit adder of baud_gen onto the carry chain (1 LUT4 per bit); the generic `abc -lut 4`
+  estimate does not, so it over-counts arithmetic (counters, the 40-bit timestamp) by 2x or more and is about equal for
+  control logic (FSMs, mux). Overall the generic number is conservative.
+- Supra's packing report for the 7-variant design: 232/2112 LUTs, 257/2112 registers, 345/2112 logic cells, 0/4 block
+  RAMs, 1/1 PLL, 5/128 pins (device AGRV2KL100). These are the first device totals (previously **[U]**).

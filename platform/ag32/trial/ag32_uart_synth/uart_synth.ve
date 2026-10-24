@@ -1,0 +1,6 @@
+SYSCLK 100
+HSECLK 8
+
+# Console UART (same pins as the SDK reference board and the UART boot loader on the 100-pin package)
+UART0_UARTRXD PIN_69
+UART0_UARTTXD PIN_68

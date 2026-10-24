@@ -51,8 +51,8 @@ async def loopback_random_bytes(dut):
                     await Timer(int(random.random() * 3 * char_bits(par, stop2) * bit_ps), "ps")
                 dut.in_data.value = x
                 dut.in_valid.value = 1
-                await FallingEdge(dut.in_ready)
-                await Timer(1, "ps")  # let busy settle (Icarus callback ordering)
+                await FallingEdge(dut.in_ready)  # taken at this clock edge; see TxBench.push for why we wait one more edge
+                await RisingEdge(dut.clk)
                 dut.in_valid.value = 0
             while int(dut.busy.value):
                 await Timer(int(bit_ps), "ps")

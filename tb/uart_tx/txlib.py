@@ -90,10 +90,12 @@ class TxBench:
         d = self.dut
         d.in_data.value = x
         d.in_valid.value = 1
-        await FallingEdge(d.in_ready)
-        # Icarus fires this callback before the other signals derived from the same register (busy) have updated:
-        # let the time step settle before anybody reads them. A clock period is >= 10 ns, 1 ps is far below it.
-        await Timer(1, "ps")
+        await FallingEdge(d.in_ready)  # the byte was taken at this clock edge
+        # Icarus fires this callback before the other signals derived from the same register (busy) have updated, so
+        # nothing may be read here. Move to the next clock edge: after a RisingEdge every signal still holds its
+        # pre-edge value, i.e. one consistent state. in_ready is low there (the holding register is full), so in_valid
+        # being still high until now cannot take a second byte.
+        await RisingEdge(d.clk)
         d.in_valid.value = 0
 
     async def send(self, data, gap_ps=None):
