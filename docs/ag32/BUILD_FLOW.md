@@ -243,6 +243,28 @@ pio run -e debug                                   # 7 s  -> .pio/build/debug/ag
 
 The first `af_run` failed with `Error: Slice rv32 pin slave_ahb_hready cannot be assigned to constant low.` The IP declared `output tri1 slave_ahb_hready` and left it undriven; the Yosys flow turns undriven nets into **0** (`setundef -undriven -zero`, `af_map.tcl:152,163`), so the `tri1` default does **not** apply. Fix: always write `assign slave_ahb_hready = 1'b1;` (as `multi_uart_ip.v:159` does). `mem_ahb_hreadyout` must be driven too (here by `ahb2apb`).
 
-### 8.4 Not yet done
+### 8.4 Probe driver — resolved (2026-10-24)
+After `pnputil /delete-driver oem152.inf /uninstall /force` (elevated) and a replug, `MI_00` is bound to **WinUSB** (`oem189.inf`) and `MI_01` stays `usbser` (`oem136.inf`, COM17). OpenOCD then reports `Using CMSIS-DAPv2 interface with VID:PID=0xcafe:0x1001`, `FW Version = 2.1.0`, SWD+JTAG supported, SWD DPIDR `0x2ba01477`.
 
-Probe driver fix (§5.1a), reading the chip over SWD, flashing, UART verification. These need your approval; nothing has been written to the board.
+### 8.5 Chip identification (read-only, SWD 1 MHz) [V]
+`DEVICE_ID=0x40200001`; flash 256 KB at `0x80000000` (64 × 4 KB sectors, not protected); `read protection: off`; boot mode 0 (flash); RISC-V RV32 `misa=0x40801125`, `progbufsize=16`; a vendor FPGA configuration already sat at `0x80027000` (non-compressed, non-encrypted); `CLK_CNTL=0x1176` (PLL selected). 256 KB rules out the `agrv2k_407` board id; 103 and 303 share ID and flash size, so the id cannot tell them apart — the 100 MHz build (`agrv2k_103`) is safe on both. `agrv options_read` printed `option byte complement error` with register `0x3fffffd` (cosmetic or a vendor option-byte quirk: **[U]**).
+
+### 8.6 Backup (before writing) [V]
+Two full 256 KB reads (`dump_image` via OpenOCD, 3.1 s each) are byte-identical (SHA-256 `EE50558777A0D206993E2E6A748D2AE0474D57137C4BE5B44867AC8A2998F36B`); bytes at `0x27000` are `40 20 00 01` (= device ID, valid logic header). Files in `backups/` (git-ignored, vendor firmware — never commit). Restore: `flash write_image erase backups/<file> 0x80000000 bin` through the same OpenOCD setup.
+
+### 8.7 Flash and verification on hardware [V]
+```text
+pio run -e debug -t logic     # 2.3 s: erase 0x80027000, wrote+verified 99,944 B, "agrv wrote fpga configuration at 0x80027000"
+pio run -e debug -t upload    # 3.8 s: wrote+verified 11,888 B at 0x80000000 (check_device 0X40200001:256KB passed, check_logic passed)
+```
+Both used `cmsis-dap-openocd` at the default 10 000 kHz SWD — stable. `pio` ends each step with `reset halt`, so the CPU stays halted afterwards; to run it: OpenOCD `reset run` (or power-cycle).
+UART0 output on the probe's virtual COM port (COM17, 115200 8N1 — **the VCP is wired to the chip's UART0**):
+```text
+Init done. CLK: 100.000MHz, RTC: 32768Hz
+AG32 probe: DEVICE_ID=0x40200001 SYSCLK=100000000 Hz
+VERSION=0x00010000 OK
+SCRATCH write/read 0xa5a5c3c3 OK
+[0] COUNTER 1212335 -> 11212783  delta=10000448 (expect ~10000000 for 100 ms)
+[1] COUNTER 101741936 -> 111742075  delta=10000139 ...
+```
+So: AHB→APB window at `0x60000000` works for reads and writes from the CPU; the FPGA counter runs at exactly `bus_clock` = 100 MHz. Not measured yet: register access latency in CPU cycles, interrupt path.
