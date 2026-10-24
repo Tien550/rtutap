@@ -1,0 +1,76 @@
+# RTUtap — simulation / lint / synthesis entry points. Run inside WSL Ubuntu
+# (from Windows: scripts/wsl-make.ps1 <target>). Build output goes to $(CACHE), never /mnt/d.
+#
+#   make check            toolchain versions
+#   make lint             verilator --lint-only -Wall on every rtl/*.v (+ the self-test DUT)
+#   make test             test-rtl + test-host
+#   make test-<module>    one module, e.g. make test-uart_rx (planned modules without a testbench are skipped)
+#   make synth            Yosys generic LUT4 estimate per rtl module (rtutap_core: warn >1000, fail >1500)
+#   make waves-<module>   open the newest waveform in GTKWave (runs the test with WAVES=1 if there is none)
+#
+# Repeat a failing random run with RTUTAP_SEED=<n> make test.
+
+SHELL := /bin/bash
+.DEFAULT_GOAL := help
+
+VENV  ?= $(HOME)/.venvs/rtutap
+CACHE ?= $(HOME)/.cache/rtutap
+export RTUTAP_CACHE := $(CACHE)
+export PYTHONDONTWRITEBYTECODE := 1
+
+ifneq ($(wildcard $(VENV)/bin/python),)
+export PATH := $(VENV)/bin:$(PATH)
+PY := $(VENV)/bin/python
+else
+PY := python3
+endif
+
+# Modules named in docs/SPEC.md section 3. A planned module without tb/<module>/ is skipped, an unknown name is an error.
+PLANNED  := baud_gen uart_rx uart_tx crc16_modbus timestamp frame_detector auto_de tx_path event_fifo regs rtutap_core
+RTL_SRC  := $(wildcard rtl/*.v)
+RTL_MODS := $(patsubst rtl/%.v,%,$(RTL_SRC))
+LINT_SRC := $(RTL_SRC) $(wildcard tb/selftest/*.v)
+
+export WAVES
+
+.PHONY: help check lint test test-rtl test-host synth clean
+
+help:
+	@sed -n '2,12p' Makefile | sed 's/^# \{0,1\}//'
+
+check:
+	@bash scripts/check_toolchain.sh
+
+lint:
+	@fail=0; \
+	for f in $(LINT_SRC); do \
+	  m=$$(basename $$f .v); echo "lint $$m"; \
+	  verilator --lint-only -Wall -y rtl --top-module $$m $$f || fail=1; \
+	done; \
+	if [ $$fail = 0 ]; then echo "lint: OK ($(words $(LINT_SRC)) files)"; else echo "lint: FAILED"; exit 1; fi
+
+test: test-rtl test-host
+
+test-rtl:
+	cd tb && $(PY) -m pytest -q -p no:cacheprovider
+
+test-host:
+	cd host && $(PY) -m pytest -q -p no:cacheprovider
+
+test-%:
+	@if [ -d tb/$* ]; then cd tb && $(PY) -m pytest -q -p no:cacheprovider $*; \
+	elif echo " $(PLANNED) " | grep -q " $* "; then echo "test-$*: skipped (planned, no testbench yet)"; \
+	else echo "test-$*: unknown module (no tb/$*, not in PLANNED)"; exit 2; fi
+
+synth:
+	@bash scripts/synth_report.sh $(CACHE)/synth $(RTL_MODS)
+
+waves-%:
+	@pick() { ls -t $(CACHE)/sim/$*/*/*.fst $(CACHE)/sim/$*/*/*.vcd 2>/dev/null | sed -n 1p; }; \
+	f=$$(pick); \
+	if [ -z "$$f" ]; then echo "no waveform for $* yet: running test-$* with WAVES=1"; $(MAKE) --no-print-directory test-$* WAVES=1 && f=$$(pick); fi; \
+	if [ -z "$$f" ]; then echo "waves-$*: no waveform produced"; exit 1; fi; \
+	echo "gtkwave $$f"; gtkwave "$$f"
+
+clean:
+	rm -rf $(CACHE)/sim $(CACHE)/synth

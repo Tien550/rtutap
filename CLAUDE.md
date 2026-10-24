@@ -11,6 +11,8 @@ phases, repo layout). This file keeps HOW to work (process, safety, platform fac
 ```text
 CLAUDE.md                          this file (keep short)
 docs/SPEC.md                       project specification v1.1 — WHAT to build
+rtl/  tb/  host/  scripts/         RTL, cocotb testbenches, Python host package, helpers (full tree: SPEC §7)
+Makefile                           lint / test / test-<module> / synth / waves-<module> / check — runs in WSL Ubuntu
 .claude/skills/ag32-build-flash/   verified build + flash + UART-check procedure  ← use this skill for any board work
 docs/ag32/                         AG32 SDK recon (answers most questions — read before opening the SDK)
 platform/ag32/                     AG32 code (PlatformIO projects, FPGA logic)
@@ -28,6 +30,12 @@ backups/                           flash dumps from the board — git-ignored, N
 - **The AG32 SDK (`D:\TT\AgRV_pio`) is read-only** and symlinked into `C:\Users\User\.platformio`. Copy examples out before building. Never run `.presetup.ps1`, `setup.py`, `update.py`.
 - Facts in docs/ag32 are tagged **[V]** verified, **[I]** inferred, **[U]** unknown. Don't fill gaps from knowledge of other MCUs.
 
+## Simulation (WSL Ubuntu; details: docs/ag32/SIM_FLOW.md)
+
+- Run from Windows: `.\scripts\wsl-make.ps1 test` (or `check`, `lint`, `test-<module>`, `synth`). Build output lives in `~/.cache/rtutap` inside WSL, never on `/mnt/d`.
+- **`make test` is the gate for every phase** (CI only runs after the user pushes). Failures print the seed; repeat with `RTUTAP_SEED=<n>`.
+- Repo files are LF (`.gitattributes`, `core.autocrlf=false`): don't write CRLF into `*.v *.py *.sh Makefile *.yml`.
+
 ## Token discipline
 
 - Redirect build/test/flash output to log files (e.g. `> build.log 2>&1`) and show only the **summary, errors and warnings** (`Select-String`/`grep` on the log). Don't dump full logs.
@@ -40,7 +48,8 @@ backups/                           flash dumps from the board — git-ignored, N
 - **Probe:** vendor DAP-Link (CMSIS-DAP, SWD), `upload_protocol = debug_tool = cmsis-dap-openocd`; its virtual COM (COM17, 115200 8N1) is wired to chip **UART0**. Interface `MI_00` must stay on **WinUSB** (if OpenOCD says "unable to find a matching CMSIS-DAP device", `usbser` was re-bound: docs BUILD_FLOW §5.1a/§8.4).
 - **Build:** native Yosys + Supra flow, **no Quartus**. Toolchain: PlatformIO 6.1.19 (`C:\Users\User\.platformio\penv\Scripts\pio.exe`), GCC 11.1 rv32imafc.
 - **FPGA clock:** `sys_clock` = SYSCLK from the `.ve`, `bus_clock` = BUSCLK or the same net. Max for the chip is **[U]** — make the core clock a parameter, never hard-code it.
-- **Budget [U]:** device LUT/FF/RAM totals unknown (LUT4, M9K). Measured: counter + 3 regs + AHB/APB bridge = 81 LUT4 + 151 FF. Keep `rtutap_core` + regs well below ~1K LUT until measured; add a "measure utilisation" gate before Phase 7 sign-off.
+- **Budget [U]:** device LUT/FF/RAM totals unknown (LUT4, M9K). Measured: counter + 3 regs + AHB/APB bridge = 81 LUT4 + 151 FF. `rtutap_core`: **1500 LUT4 hard target, 1000 = early warning (report it)** — `make synth` checks both (generic Yosys estimate, not the Supra result). Keep the "measure utilisation" gate before Phase 7 sign-off.
+- **Reset/clock in `rtl/`:** synchronous active-high `rst`, `CLK_HZ` parameter (default 100 MHz; tests 12/48/100 MHz). The `platform/ag32` wrapper inverts `resetn` (and synchronizes it if it is asynchronous).
 - **Verilog:** plain Verilog-2005 legal for Yosys `read_verilog -sv` (and Quartus 13.1); no internal tri-states; infer RAM as arrays (M9K); `resetn` is active low.
 - **Register interface:** CPU reaches the IP at `MMIO_BASE = 0x60000000` via the AHB slave `mem_ahb_*`; use the reference `ahb2apb.v` + APB register block (32-bit, word-aligned). Window size and access latency are **[U]**. Interrupt to CPU: `local_int[3:0]` (level, clear via register; ISR name `LOCAL_INTn_isr`), or `EXT_INT0..7` (active low).
 - **hready rule:** the flow ties every **undriven net to 0**; `tri1`/`tri0` defaults do **not** apply. Every AHB slave IP must **explicitly drive** `mem_ahb_hreadyout` (the bridge does) **and `slave_ahb_hready = 1'b1`** when the AHB-master port is unused. Otherwise P&R fails: `Slice rv32 pin slave_ahb_hready cannot be assigned to constant low`.

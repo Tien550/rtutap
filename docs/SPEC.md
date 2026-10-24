@@ -79,15 +79,31 @@ Modules:
     The AG32 APB adaptation lives in platform/ag32/, not in rtl/.
 11. rtutap_core: top level wiring all modules.
 
-Default event word (64-bit; finalize in Phase 0, document in
-docs/event_format.md):
-- [63:60] type: SOF, BYTE, EOF, OVERFLOW, TS_ROLLOVER, TX_DONE
-- [59:52] flags
-  - BYTE: parity_err, framing_err, break, gap_violation_before, own_tx
-  - EOF: crc_ok, any_parity_err, any_framing_err, gap_violation,
-    too_short, too_long, overflow_in_frame
-- [51:40] aux: BYTE → data byte; EOF → byte count
+Event word (64-bit; finalized in Phase 0, full definition in
+docs/event_format.md, which is normative; this is the summary):
+- [63:60] type: 0 = invalid (an all-zero word is a bug), 1 SOF, 2 BYTE,
+  3 EOF, 4 OVERFLOW, 5 TS_ROLLOVER, 6 TX_DONE, 7–15 reserved
+- [59:52] flags (bit n = word bit 52+n)
+  - SOF, TS_ROLLOVER, TX_DONE: 0 (reserved)
+  - BYTE: bit0 parity_err, bit1 framing_err, bit2 break,
+    bit3 gap_violation_before, bit4 own_tx
+  - EOF: bit0 crc_ok, bit1 any_parity_err, bit2 any_framing_err,
+    bit3 gap_violation, bit4 too_short, bit5 too_long,
+    bit6 overflow_in_frame, bit7 reserved
+  - OVERFLOW: bit0 = count saturated
+- [51:40] aux
+  - SOF: 0; BYTE: [7:0] data byte, [11:8] = 0
+  - EOF: byte count, saturating at 4095; TX_DONE: bytes transmitted
+  - OVERFLOW: events dropped since the previous OVERFLOW event,
+    saturating at 4095 (DROP_COUNT keeps the full 32-bit total)
+  - TS_ROLLOVER: rollover epoch counter, low 12 bits
 - [39:0]  timestamp (µs)
+  - SOF, BYTE: falling edge of the character's start bit
+  - EOF, TX_DONE: end of the last stop bit of the frame, NOT the moment the
+    t3.5 silence expires (response time = response SOF − request EOF)
+  - OVERFLOW: when the event is emitted (space returned)
+  - TS_ROLLOVER: 0
+- All reserved bits are 0; the host ignores them.
 
 ## 4. Host tool (host/, Python ≥ 3.10)
 

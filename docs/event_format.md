@@ -1,0 +1,96 @@
+# RTUtap event word format (v1)
+
+Finalized in Phase 0 (decisions approved by the project owner, 2026-10-24). Source of truth together with
+[SPEC.md](SPEC.md) §3. RTL (`event_fifo`, `frame_detector`, `rtutap_core`), the CPU firmware (moves words only) and the
+host decoder (`host/`) must all follow this file.
+
+## Word layout (64 bit)
+
+```text
+ 63    60 59        52 51          40 39                                  0
++--------+------------+--------------+-------------------------------------+
+|  type  |   flags    |     aux      |            timestamp (µs)           |
+| 4 bit  |   8 bit    |    12 bit    |               40 bit                |
++--------+------------+--------------+-------------------------------------+
+```
+
+| Field | Bits | Notes |
+|---|---|---|
+| type | [63:60] | table below; **0 = invalid**: an all-zero word means a bug (uninitialised FIFO, bus error) |
+| flags | [59:52] | flag *n* is word bit 52+*n*; meaning depends on type |
+| aux | [51:40] | aux bit *n* is word bit 40+*n*; meaning depends on type |
+| timestamp | [39:0] | free-running 40-bit µs counter (~12.7 days) |
+
+On the host link a word is 8 bytes, little-endian (SPEC §4). Registers expose it as lo = `[31:0]`, hi = `[63:32]`.
+
+**Reserved bits are written as 0 by the hardware and must be ignored by the host.** Reserved type codes 7–15 must be
+ignored (skipped) by the host, not treated as an error.
+
+## Types
+
+| Code | Name | Flags | aux | Timestamp |
+|---|---|---|---|---|
+| 0 | *invalid* | – | – | – |
+| 1 | SOF | 0 (reserved) | 0 | falling edge of the first character's start bit |
+| 2 | BYTE | bits 0–4 below | [7:0] data, [11:8] = 0 | falling edge of this character's start bit |
+| 3 | EOF | bits 0–6 below, bit 7 reserved = 0 | byte count, saturating at 4095 | end of the last stop bit of the frame |
+| 4 | OVERFLOW | bit 0 = saturated | events dropped since the previous OVERFLOW event, saturating at 4095 | moment the event is emitted (space returned) |
+| 5 | TS_ROLLOVER | 0 | rollover epoch counter, low 12 bits | 0 |
+| 6 | TX_DONE | 0 | number of bytes transmitted | end of the last stop bit of the transmitted frame |
+| 7–15 | reserved | | | |
+
+### BYTE flags
+
+| Bit | Name | Meaning |
+|---|---|---|
+| 0 | parity_err | parity mismatch on this character |
+| 1 | framing_err | stop bit read low |
+| 2 | break | line held low for a whole character (data = 0x00, framing_err also set) |
+| 3 | gap_violation_before | idle gap before this character was in (t1.5, t3.5) inside a frame |
+| 4 | own_tx | character sent by our own transmitter (ADAPTER mode echo) |
+| 5–7 | reserved | 0 |
+
+### EOF flags
+
+| Bit | Name | Meaning |
+|---|---|---|
+| 0 | crc_ok | CRC over the whole frame including its CRC bytes is 0 |
+| 1 | any_parity_err | at least one BYTE of the frame had parity_err |
+| 2 | any_framing_err | at least one BYTE of the frame had framing_err |
+| 3 | gap_violation | at least one gap_violation_before inside the frame |
+| 4 | too_short | fewer than 4 bytes |
+| 5 | too_long | more than 256 bytes |
+| 6 | overflow_in_frame | events were dropped while this frame was being received |
+| 7 | reserved | 0 |
+
+SOF and EOF carry no `own_tx` flag: the host derives it from the frame's BYTE events. A frame we transmit is still
+reported as SOF / BYTE… / EOF (flags own_tx on the BYTEs) followed by TX_DONE.
+
+## Timestamp reference points
+
+- **SOF and BYTE:** falling edge of the character's start bit.
+- **EOF and TX_DONE:** end of the last stop bit of the frame — **not** the moment the t3.5 silence expires.
+  Response time = response SOF − request EOF.
+
+Implementation note (informative): the frame detector sees the end of the frame only t3.5 later, so it keeps the
+last character's start-bit timestamp and adds `char_bits × bit_time` (from LINE_CFG/BAUD_CFG). The EOF event is
+emitted at the t3.5 expiry (or when the next character arrives), always *before* the next SOF, and carries the
+earlier timestamp.
+
+## Ordering and 40-bit wrap
+
+- Words are delivered in emission order. Timestamps are non-decreasing in that order, except across a
+  TS_ROLLOVER (timestamp 0).
+- **Host rule for extending timestamps beyond 40 bits:** keep an epoch counter; increment it on every
+  TS_ROLLOVER (the `aux` epoch lets the host resynchronize after dropped packets). A SOF/BYTE/EOF/TX_DONE word that
+  follows a TS_ROLLOVER but has a timestamp in the upper half of the range (≥ 2^39) was stamped *before* the wrap
+  (its emission was delayed) and belongs to the previous epoch.
+- OVERFLOW marks a hole in the stream: words between the last delivered event and the OVERFLOW word were lost.
+  The `DROP_COUNT` register keeps the full 32-bit total; aux/flags only report the count since the previous
+  OVERFLOW event (flag bit 0 set when it saturated at 4095).
+
+## Example
+
+BYTE 0x03, parity error, start bit at t = 1 234 567 µs:
+`type=2, flags=0x01, aux=0x003, ts=1 234 567 = 0x12D687`, hex digits grouped as type(1) flags(2) aux(3) timestamp(10):
+`0x2_01_003_000012D687` = `0x201003000012D687`; little-endian on the link: `87 D6 12 00 00 03 10 20`.

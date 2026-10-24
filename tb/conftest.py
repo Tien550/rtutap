@@ -1,0 +1,28 @@
+"""pytest setup for the RTL testbenches: one seed per run, printed on failure."""
+
+import os
+import random
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # `import common.simrun`
+
+SEED = int(os.environ.get("RTUTAP_SEED") or random.SystemRandom().randrange(1, 2**31))
+random.seed(SEED)
+
+
+@pytest.fixture(scope="session")
+def seed():
+    """Seed for the cocotb process and for any Python-side randomness."""
+    return SEED
+
+
+def pytest_report_header(config):
+    return f"rtutap seed: {SEED}  (repeat with RTUTAP_SEED={SEED} make test)"
+
+
+def pytest_terminal_summary(terminalreporter, exitstatus, config):
+    if exitstatus != 0:
+        terminalreporter.write_line(f"FAILED with seed {SEED}: repeat with RTUTAP_SEED={SEED} make test")

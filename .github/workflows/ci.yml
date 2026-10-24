@@ -1,0 +1,36 @@
+# CI skeleton. Runs only after the project owner pushes; local `make test` is the gate for every phase.
+# UNVERIFIED until the first push (Phase 0 only checked the Makefile targets locally).
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  rtl:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Icarus, Verilator, Yosys, GTKWave at recent versions (apt versions on the runner are older than the ones verified in SIM_FLOW.md)
+      - uses: YosysHQ/setup-oss-cad-suite@v3
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Python venv (cocotb, pytest)
+        run: |
+          python -m venv "$HOME/.venvs/rtutap"
+          "$HOME/.venvs/rtutap/bin/pip" install cocotb pytest
+      - run: bash scripts/check_toolchain.sh --ci
+      - run: make lint
+      - run: make test-rtl
+      - run: make synth
+
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest pyserial
+      - run: make test-host

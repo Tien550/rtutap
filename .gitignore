@@ -50,6 +50,11 @@ af_*.tcl
 platform/ag32/trial/ag32_probe/logic/probe.*
 !platform/ag32/trial/ag32_probe/logic/probe_ip.v
 
+# ---- Python ----
+__pycache__/
+.pytest_cache/
+*.egg-info/
+
 # ---- OS ----
 Thumbs.db
 .DS_Store
