@@ -1,6 +1,6 @@
 # UART blocks (baud_gen, uart_rx, uart_tx)
 
-Source: `rtl/baud_gen.v`, `rtl/uart_rx.v` (uart_tx follows). Tests: `tb/baud_gen/`, `tb/uart_rx/`.
+Source: `rtl/baud_gen.v`, `rtl/uart_rx.v`, `rtl/uart_tx.v`. Tests: `tb/baud_gen/`, `tb/uart_rx/`, `tb/uart_tx/` (tx + TX→RX loopback).
 
 ## Configuration
 
@@ -22,6 +22,18 @@ Source: `rtl/baud_gen.v`, `rtl/uart_rx.v` (uart_tx follows). Tests: `tb/baud_gen
   followed by a start bit loses that start).
 - The input synchronizer is not reset (see the comment in `uart_rx.v`).
 
+## uart_tx behaviour
+
+- Handshake `in_valid` / `in_ready`: one holding register, `in_ready` high while it is empty. The holding register empties
+  when its character starts, so the whole character time is available to supply the next one and characters then
+  follow with **zero idle bits**. `line_cfg` and the data are latched at accept.
+- Start bits begin on a `tick16`; every bit is exactly 16 ticks (edges within ±2 clocks of the ideal grid).
+- `busy`: high from accept to the end of the last stop bit; it rises **at least one clock before `txd` falls**
+  (auto_de, Phase 4, relies on this). `char_done`: one-clock pulse at the end of the last stop bit.
+- All registers reset to 0 and 0 is the idle state (`txd` is stored inverted), so a design that powers up with every
+  register 0 and no reset pulse has an idle line. Same for uart_rx: tested with all registers deposited as 0.
+- `baud_inc = 0` stops the ticks: an accepted character waits (busy high) and is sent once ticks start.
+
 ## Measured (simulation, `make test-full`)
 
 - baud_gen: tick-rate error ≤ 0.02 % (limited by the measurement window; the increment itself < 1e-5), spacing is
@@ -29,4 +41,4 @@ Source: `rtl/baud_gen.v`, `rtl/uart_rx.v` (uart_tx follows). Tests: `tb/baud_gen
 - uart_rx remote baud offset, back-to-back characters, all 6 parity/stop combos, 12/48/100 MHz, 9600/38400/115200:
   first failing offset **−4.0 … −4.5 % (remote faster)** and **+4.5 … +5.5 % (remote slower)**. Requirement: ±2.5 %.
   Reports are written to `$RTUTAP_CACHE/reports/uart_rx_offset_*.txt` by the sweep test.
-- Synthesis estimate (generic Yosys LUT4): baud_gen 83 LUT4 / 33 FF, uart_rx 51 LUT4 / 41 FF.
+- Synthesis estimate (generic Yosys LUT4): baud_gen 83 LUT4 / 33 FF, uart_rx 50 LUT4 / 41 FF, uart_tx 54 LUT4 / 34 FF.
