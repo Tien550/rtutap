@@ -127,7 +127,8 @@ docs/event_format.md, which is normative; this is the summary):
 Environment: simulation runs in WSL Ubuntu (see docs/ag32/SIM_FLOW.md):
 Icarus 12, Verilator 5, Yosys, GTKWave, cocotb + pytest in ~/.venvs/rtutap.
 Build directories under ~/ (not /mnt/d). Makefile targets: `make lint`,
-`make test`, `make test-<module>`, `make synth`, `make waves-<module>`.
+`make test` (fast everyday set, target < 5 min), `make test-full` (adds the volume runs and the full matrix; run it at
+every phase gate), `make test-<module>`, `make synth`, `make waves-<module>`. Volume tests are marked `full`.
 Seeded randomness; print the seed on failure.
 
 Default matrix: CLK_HZ ∈ {12 MHz, 48 MHz, 100 MHz} ×
@@ -169,7 +170,10 @@ baud ∈ {1200, 9600, 19200, 38400, 115200}, unless noted.
 2. crc16_modbus + tests.
 3. timestamp, frame_detector + tests.
 4. auto_de, tx_path + tests.
+   TODO: DE lead time (DE high before the start bit) and DE tail time (DE held after the last stop bit) as
+   registers, like STM32 USART DEAT/DEDT (default: lead 0, tail ≤ 1 bit time per the auto_de requirement).
 5. event_fifo, regs, rtutap_core + integration test + Yosys report.
+   TODO: read-only CLK_HZ register so firmware computes BAUD_CFG (`baud_inc`) without hardcoding the clock.
 6. Host Python package + CLI + tests + end-to-end with sim dumps.
 7. AG32 platform: APB wrapper (start from platform/ag32/trial/ag32_probe),
    host link firmware (USB CDC or UART fallback), pin mapping for RX/TX/DE,
