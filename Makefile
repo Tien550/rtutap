@@ -30,7 +30,7 @@ endif
 PLANNED  := baud_gen uart_rx uart_tx crc16_modbus timestamp frame_detector auto_de tx_path event_fifo regs rtutap_core
 RTL_SRC  := $(wildcard rtl/*.v)
 RTL_MODS := $(patsubst rtl/%.v,%,$(RTL_SRC))
-LINT_SRC := $(RTL_SRC) $(wildcard tb/selftest/*.v)
+LINT_SRC := $(RTL_SRC) $(wildcard tb/*/*.v)
 
 export WAVES
 
@@ -46,7 +46,7 @@ lint:
 	@fail=0; \
 	for f in $(LINT_SRC); do \
 	  m=$$(basename $$f .v); echo "lint $$m"; \
-	  verilator --lint-only -Wall -y rtl --top-module $$m $$f || fail=1; \
+	  verilator --lint-only -Wall --timing -y rtl --top-module $$m $$f || fail=1; \
 	done; \
 	if [ $$fail = 0 ]; then echo "lint: OK ($(words $(LINT_SRC)) files)"; else echo "lint: FAILED"; exit 1; fi
 

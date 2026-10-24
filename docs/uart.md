@@ -1,0 +1,32 @@
+# UART blocks (baud_gen, uart_rx, uart_tx)
+
+Source: `rtl/baud_gen.v`, `rtl/uart_rx.v` (uart_tx follows). Tests: `tb/baud_gen/`, `tb/uart_rx/`.
+
+## Configuration
+
+- **Baud:** `baud_inc = round(16 · baud · 2^32 / CLK_HZ)` (formula in `tb/common/baud.py`; firmware / host compute it,
+  BAUD_CFG holds it; a read-only CLK_HZ register is planned for Phase 5). `baud_inc = 0` stops the ticks.
+- **Line config:** `line_cfg[2:0]`, bit-compatible with the future LINE_CFG register. `[1:0]` parity: 0 none, 1 even,
+  2 odd (3 = none); `[2]` 1 = two stop bits. 8 data bits, fixed. Latched per character.
+
+## uart_rx behaviour
+
+- 3-sample majority (ticks 7, 8, 9 after the start edge) per bit; `valid` at the centre of the last stop bit; re-arms
+  immediately (0.5 bit of margin to the next start edge).
+- `start_edge` (≈3 clocks after the falling edge, for timestamps) fires **only while idle**, never inside a character.
+  It is unqualified: a glitch < ½ bit also fires it and yields no `valid`. A real start edge within ~9/16 bit after
+  such a glitch is missed.
+- Start detection is edge-triggered, so after reset, a framing error or a break nothing more happens until the line
+  has been high again. Break: one `valid` with `brk=1, framing_err=1, data=0, parity_err=0`.
+- After a framing error the next character is only found after the line returned high (a low stop bit directly
+  followed by a start bit loses that start).
+- The input synchronizer is not reset (see the comment in `uart_rx.v`).
+
+## Measured (simulation, `make test-full`)
+
+- baud_gen: tick-rate error ≤ 0.02 % (limited by the measurement window; the increment itself < 1e-5), spacing is
+  always floor/ceil of 2^32/`baud_inc`.
+- uart_rx remote baud offset, back-to-back characters, all 6 parity/stop combos, 12/48/100 MHz, 9600/38400/115200:
+  first failing offset **−4.0 … −4.5 % (remote faster)** and **+4.5 … +5.5 % (remote slower)**. Requirement: ±2.5 %.
+  Reports are written to `$RTUTAP_CACHE/reports/uart_rx_offset_*.txt` by the sweep test.
+- Synthesis estimate (generic Yosys LUT4): baud_gen 83 LUT4 / 33 FF, uart_rx 51 LUT4 / 41 FF.

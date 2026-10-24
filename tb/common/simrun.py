@@ -15,7 +15,7 @@ TIMESCALE = ("1ns", "1ps")  # Icarus defaults to 1 s precision without it
 
 
 def run_cocotb(*, module, toplevel, sources, cocotb_module, tb_dir,
-               sim="icarus", parameters=None, env=None, tag="", seed=None):
+               sim="icarus", parameters=None, env=None, tag="", seed=None, build_args=None):
     """Build `sources` with `sim`, run `cocotb_module`, raise AssertionError on any failure.
 
     sources are paths relative to the repo root; `parameters` are top-level HDL
@@ -32,6 +32,7 @@ def run_cocotb(*, module, toplevel, sources, cocotb_module, tb_dir,
         always=True,
         timescale=TIMESCALE,
         waves=waves,
+        build_args=(["--timing"] if sim == "verilator" else []) + list(build_args or []),
         log_file=build_dir / "build.log",
     )
     extra_env = {"PYTHONPATH": os.pathsep.join([str(tb_dir), str(REPO / "tb")])}
