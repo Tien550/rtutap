@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from common.baud import baud_inc, ideal_tick_clocks
+from common.cocotb_util import clock_period_ps
 from common.matrix import BAUD_LIST, CLK_HZ_LIST, clk_id
 from common.simrun import run_cocotb
 
@@ -15,12 +16,12 @@ ACC_W = 32
 def _run(sim, clk_hz, nticks, seed, tag):
     run_cocotb(
         module="baud_gen",
-        toplevel="baud_gen",
-        sources=["rtl/baud_gen.v"],
+        toplevel="baud_gen_top",
+        sources=["rtl/baud_gen.v", "tb/baud_gen/baud_gen_top.v"],
         cocotb_module="tb_baud_gen",
         tb_dir=TB_DIR,
         sim=sim,
-        parameters={"ACC_W": ACC_W},
+        parameters={"ACC_W": ACC_W, "CLK_PERIOD_PS": clock_period_ps(clk_hz)},
         env={"CLK_HZ": clk_hz, "NTICKS": nticks, "ACC_W": ACC_W},
         tag=tag,
         seed=seed,

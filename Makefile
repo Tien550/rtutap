@@ -34,6 +34,9 @@ LINT_SRC := $(RTL_SRC) $(wildcard tb/*/*.v)
 
 export WAVES
 
+# pytest-xdist (if installed): every test cell has its own sim build dir (tag), so cells run in parallel safely.
+XDIST := $(shell $(PY) -c 'import xdist' 2>/dev/null && echo "-n auto")
+
 .PHONY: help check lint test test-full test-rtl test-host synth clean
 
 help:
@@ -53,16 +56,16 @@ lint:
 test: test-rtl test-host
 
 test-rtl:
-	cd tb && $(PY) -m pytest -q -p no:cacheprovider -m "not full"
+	cd tb && $(PY) -m pytest -q -p no:cacheprovider $(XDIST) -m "not full"
 
 test-full: test-host
-	cd tb && RTUTAP_FULL=1 $(PY) -m pytest -q -p no:cacheprovider
+	cd tb && RTUTAP_FULL=1 $(PY) -m pytest -q -p no:cacheprovider $(XDIST)
 
 test-host:
 	cd host && $(PY) -m pytest -q -p no:cacheprovider
 
 test-%:
-	@if [ -d tb/$* ]; then cd tb && $(PY) -m pytest -q -p no:cacheprovider -m "not full" $*; \
+	@if [ -d tb/$* ]; then cd tb && $(PY) -m pytest -q -p no:cacheprovider $(XDIST) -m "not full" $*; \
 	elif echo " $(PLANNED) " | grep -q " $* "; then echo "test-$*: skipped (planned, no testbench yet)"; \
 	else echo "test-$*: unknown module (no tb/$*, not in PLANNED)"; exit 2; fi
 

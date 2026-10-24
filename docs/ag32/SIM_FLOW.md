@@ -15,6 +15,7 @@ Tags: **[V]** verified, **[I]** inferred, **[U]** unknown.
 | GTKWave | 3.3.126 | apt `gtkwave` |
 | make / g++ / Python | 4.4.1 / 15.2.0 / 3.14.4 | apt |
 | cocotb / pytest | 2.1.0 / 9.1.1 | venv `~/.venvs/rtutap` (pip) |
+| pytest-xdist | 3.8.0 | venv `~/.venvs/rtutap` (pip), added in Phase 1; `make test` / `test-full` use `-n auto` when it is importable |
 
 apt packages were installed with `wsl -u root` (no `sudo` password available to the agent).
 OSS CAD Suite is **not needed**: cocotb 2.1.0 passes a counter smoke test on both Icarus 12.0 and Verilator 5.032.

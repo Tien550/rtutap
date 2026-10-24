@@ -11,6 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # `import common.simru
 
 SEED = int(os.environ.get("RTUTAP_SEED") or random.SystemRandom().randrange(1, 2**31))
 random.seed(SEED)
+# pytest-xdist workers inherit the environment: every worker uses this seed, so a failing parallel run is reproduced
+# serially (and in any order) with RTUTAP_SEED=<n>. Each test cell seeds its own cocotb process from it.
+os.environ["RTUTAP_SEED"] = str(SEED)
 
 
 @pytest.fixture(scope="session")

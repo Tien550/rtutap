@@ -1,0 +1,32 @@
+# Pre-push checklist
+
+CI only runs after the first push, so everything below is **unverified until then**. Work through this list before
+the user pushes (and again when something in it changes).
+
+## CI (`.github/workflows/ci.yml`)
+
+- [ ] **Update ci.yml to the current test flow** (it still describes the Phase 0 skeleton):
+  - install `pytest-xdist` next to cocotb/pytest (the Makefile uses `-n auto` only if it is importable; without it the
+    suite still runs, just serially);
+  - the testbench tops now generate their own clock, so Verilator is built with `--timing`
+    (`tb/common/simrun.py` adds it; `make lint` passes it too) — check the runner's Verilator accepts it;
+  - the gate commands: `make lint`, `make test` (fast set), and decide whether CI should also run `make test-full`
+    (about the length of a phase gate; see the wall-clock number in the Phase 1 report);
+  - the `rtl` job runs `make test-rtl`; tests are now under `tb/<module>/` with pytest marker `full`.
+- [ ] **Verify the pinned OSS CAD Suite release** (`version: "2026-10-23"`): the tag exists upstream, but its tool
+  versions were never compared with the minimums in `scripts/check_toolchain.sh` (Icarus ≥ 12.0, Verilator ≥ 5.032,
+  Yosys ≥ 0.52, cocotb ≥ 2.0). The `check_toolchain.sh --ci` step prints them: read that output on the first run and
+  bump the pin deliberately if a minimum is not met. Also confirm that cocotb's Icarus/Verilator runners work with the
+  suite's binaries (the venv cocotb is pip-installed, the simulators come from the suite).
+- [ ] CI uses `ubuntu-latest` with Python 3.12; local WSL uses 3.14 — expect to fix at most small compatibility issues.
+- [ ] `make synth` in CI uses the suite's Yosys, local runs use 0.52: the LUT4 numbers can differ slightly.
+
+## Repository
+
+- [ ] `git status` clean, nothing from `backups/`, `*.bin *.inc *.prg *.elf *.hex .pio/` staged (see `.gitignore`).
+- [ ] No CRLF in `*.v *.py *.sh Makefile *.yml` (`git ls-files --eol`).
+- [ ] `make test-full` green with the seed printed in the log (a failing run prints `RTUTAP_SEED=<n>`).
+
+## Open items to re-check
+
+- [ ] Facts tagged **[U]** in `docs/ag32/` that a phase depended on (device LUT/FF totals, FPGA max clock, USB wiring).

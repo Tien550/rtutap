@@ -1,17 +1,19 @@
 """cocotb tests for uart_rx (SPEC section 5). MODE=fast runs the cheap cells, MODE=full the whole 3 x 5 matrix."""
 
 import random
+import re
+from pathlib import Path
 
 import cocotb
 from cocotb.triggers import ClockCycles, Timer
 
 from rxlib import (
-    CLK_HZ, COMBOS, MODE, SMOKE, PAR_EVEN, PAR_NONE, PAR_ODD, PERIOD_PS, Bench, cfg_word, char_bits, char_levels,
-    combo_name, cells, nbytes, random_bytes, report_dir,
+    CLK_HZ, COMBOS, MODE, ONLY_BAUD, SMOKE, PAR_EVEN, PAR_NONE, PAR_ODD, PERIOD_PS, Bench, cfg_word, char_bits, char_levels,
+    combo_name, cells, nbytes, random_bytes, report_dir, single_bauds,
 )
 
 # single-baud tests: the interesting ratios are the extremes, the matrix cells above cover the rest
-TEST_BAUDS = [115200, 38400, 9600] if MODE == "full" else [115200]
+TEST_BAUDS = single_bauds()
 
 
 async def new_bench(dut):
@@ -98,7 +100,7 @@ async def remote_offset_sweep_report(dut):
             lines.append(f"  {baud:6d} baud {combo_name(par, stop2)}: first failure  fast remote {fmt(res[-1])}   slow remote {fmt(res[1])}")
     text = "\n".join(lines)
     dut._log.info("\n%s", text)
-    (report_dir() / f"uart_rx_offset_{CLK_HZ // 1_000_000}MHz_{MODE}.txt").write_text(text + "\n")
+    (report_dir() / f"uart_rx_offset_{CLK_HZ // 1_000_000}MHz_{MODE}{'_' + str(ONLY_BAUD) if ONLY_BAUD else ''}.txt").write_text(text + "\n")
 
 
 @cocotb.test()
@@ -249,3 +251,40 @@ async def rxd_low_through_reset(dut):
         b.clear()
         await b.play(b.stream([char_levels(byte, par, stop2)], b.bit_ps, 0))
         b.expect("byte after second reset", [(byte, 0, 0, 0)])
+
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def declared_regs(path):
+    """Names of every `reg` / `output reg` declared in a Verilog file."""
+    text = re.sub(r"//[^\n]*", "", (REPO / path).read_text())
+    names = set()
+    kw = "output|input|inout|wire|reg|localparam|parameter|integer"
+    for m in re.finditer(rf"\breg\b\s*(?:\[[^\]]*\]\s*)?(\w+(?:\s*,\s*(?!(?:{kw})\b)\w+)*)", text):
+        names.update(n.strip() for n in m.group(1).split(","))
+    return names
+
+
+@cocotb.test()
+async def power_up_without_reset(dut):
+    """FPGA configuration state: every register 0, NO reset pulse, rxd idle high -> no start_edge, no valid; the next byte is fine."""
+    rx_regs = declared_regs("rtl/uart_rx.v")
+    baud_regs = declared_regs("rtl/baud_gen.v")
+    assert {"recv", "rx_s1", "tc", "data"} <= rx_regs and "acc" in baud_regs, f"register scan broken: {rx_regs} {baud_regs}"
+    b = Bench(dut)
+    await b.setup(do_reset=False)  # rst stays 0 from time 0 on
+    for name in sorted(rx_regs):
+        getattr(dut.u_rx, name).value = 0
+    for name in sorted(baud_regs):
+        getattr(dut.u_baud, name).value = 0
+    b.set_line(115200, PAR_EVEN, 0)
+    await ClockCycles(dut.clk, 60)
+    assert not b.rx and not b.start_t, f"activity after power-up: {b.rx[:2]}, {len(b.start_t)} start_edge"
+    assert dut.busy.value == 0
+    byte = random.randrange(1, 256)
+    b.clear()
+    await b.play(b.stream([char_levels(byte, PAR_EVEN, 0)], b.bit_ps, 0))
+    b.expect("first byte after power-up", [(byte, 0, 0, 0)])
+    b.check_start_latency("power-up", expect_count=1)
+    b.check_clean("power-up")

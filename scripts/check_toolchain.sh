@@ -40,4 +40,7 @@ for p in "cocotb 2.0" "pytest 8.0"; do
   report "$1" "$v" "$2"
 done
 
+v=$("$PY" -c "import importlib.metadata as m;print(m.version('pytest-xdist'))" 2>/dev/null)
+report xdist "$v" 3.0 optional   # parallel test cells (make test / test-full use -n auto when present)
+
 if [ $fail = 0 ]; then echo "toolchain: OK"; else echo "toolchain: FAILED (see docs/ag32/SIM_FLOW.md)"; exit 1; fi

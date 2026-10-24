@@ -6,7 +6,7 @@ import random
 import cocotb
 from cocotb.triggers import ClockCycles
 
-from rxlib import ALL_COMBOS, Bench, char_levels, combo_name
+from rxlib import Bench, char_levels, combo_name, volume_combos
 
 N = int(os.environ.get("VOL_N", 10_000))
 BAUD = 115200
@@ -17,7 +17,7 @@ async def volume_random_bytes(dut):
     b = Bench(dut)
     await b.setup()
     await ClockCycles(dut.clk, 4)
-    for par, stop2 in ALL_COMBOS:
+    for par, stop2 in volume_combos():
         b.set_line(BAUD, par, stop2)
         data = [random.randrange(256) for _ in range(N)]
         b.clear()

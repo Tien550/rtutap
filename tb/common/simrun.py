@@ -4,6 +4,7 @@ Build output goes to $RTUTAP_CACHE/sim/<module>/<sim>[_<tag>]/ (WSL ext4, never 
 Set WAVES=1 to dump waveforms; `make waves-<module>` opens the newest dump in GTKWave.
 """
 
+import fcntl
 import os
 from pathlib import Path
 
@@ -23,6 +24,20 @@ def run_cocotb(*, module, toplevel, sources, cocotb_module, tb_dir,
     """
     waves = os.environ.get("WAVES") == "1"
     build_dir = CACHE / "sim" / module / (f"{sim}_{tag}" if tag else sim)
+    build_dir.mkdir(parents=True, exist_ok=True)
+    lock = open(build_dir / ".lock", "w")  # parallel workers must never share a build directory: fail loudly
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise RuntimeError(f"{build_dir} is used by another test cell: give every cell its own `tag`") from None
+    try:
+        return _build_and_run(module, toplevel, sources, cocotb_module, tb_dir, sim, parameters, env, seed, build_args,
+                              build_dir, waves)
+    finally:
+        lock.close()
+
+
+def _build_and_run(module, toplevel, sources, cocotb_module, tb_dir, sim, parameters, env, seed, build_args, build_dir, waves):
     runner = get_runner(sim)
     runner.build(
         sources=[REPO / s for s in sources],
