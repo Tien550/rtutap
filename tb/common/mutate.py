@@ -1,0 +1,129 @@
+"""Mutation checks (pytest side): damage the RTL on purpose and require the testbench to fail on every mutant.
+
+A module's test file lists its mutants as (name, rtl_path, edits). `edits` is one (old, new) pair or a list of them; each
+`old` must occur exactly once in the file, so a mutant can never silently become a no-op when the RTL changes. The
+mutated copy is written to $RTUTAP_CACHE/mutants/<module>/<name>/ and the module's fast testbench is built against it.
+
+A mutant counts as caught only if cocotb ran and at least one test case FAILED. A build error, a crash or a run without
+results is an error of the harness, not a caught mutant. The unmodified RTL goes through the same path first (baseline
+must pass). A surviving mutant fails the check: the mutant is never weakened to make it pass, the survivor is reported.
+
+Mutation runs are slow and are not part of `make test`: they carry the pytest marker `mutation` (`make mutate`,
+`make mutate-<module>`; `make test-full` runs them). The report (markdown table: mutant, caught by) goes to
+$RTUTAP_CACHE/reports/<module>_mutation.md and is copied into docs/ by hand when it changes.
+"""
+
+import multiprocessing
+import os
+import signal
+import xml.etree.ElementTree as ET
+
+from common.simrun import CACHE, REPO, run_cocotb
+
+# Mutated builds must not touch the real reports (some testbenches write measurements): they get a scratch cache dir.
+SCRATCH_CACHE = CACHE / "mutants" / "scratch"
+RUN_TIMEOUT_S = 900     # one build + simulation; a mutant that hangs the simulation is a testbench bug (missing timeout)
+
+
+def mutation_env():
+    SCRATCH_CACHE.mkdir(parents=True, exist_ok=True)
+    return {"RTUTAP_CACHE": str(SCRATCH_CACHE)}
+
+
+def _cases(sim_module, sim, tag):
+    root = ET.parse(CACHE / "sim" / sim_module / f"{sim}_{tag}" / "results.xml").getroot()
+    ran, failed = [], []
+    for tc in root.iter("testcase"):
+        ran.append(tc.get("name"))
+        if tc.find("failure") is not None or tc.find("error") is not None:
+            failed.append(tc.get("name"))
+    return failed, ran
+
+
+def _child(conn, kwargs):
+    os.setsid()                                         # own process group: the watchdog can kill the simulator too
+    try:
+        run_cocotb(**kwargs)
+        conn.send("ok")
+    except (AssertionError, SystemExit):                # the cocotb runner exits when a test fails
+        conn.send("failed")
+    except BaseException as e:                          # build error, crash: reported by the parent
+        conn.send(f"error: {e!r}")
+
+
+def _run_watched(**kwargs):
+    """run_cocotb in a child process with a wall-clock limit. Returns True if all tests passed, False if some failed."""
+    ctx = multiprocessing.get_context("fork")
+    parent, child = ctx.Pipe(duplex=False)
+    proc = ctx.Process(target=_child, args=(child, kwargs))
+    proc.start()
+    proc.join(RUN_TIMEOUT_S)
+    if proc.is_alive():
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.join()
+        raise TimeoutError(f"{kwargs['module']}/{kwargs['tag']}: still running after {RUN_TIMEOUT_S} s, killed: "
+                           f"the testbench hangs on this RTL, give its waits a timeout")
+    msg = parent.recv() if parent.poll() else f"error: child exited with {proc.exitcode} without a result"
+    assert msg in ("ok", "failed"), f"{kwargs['module']}/{kwargs['tag']}: {msg}"
+    return msg == "ok"
+
+
+def run_bench(sim_module, sim, tag, **kwargs):
+    """run_cocotb(...) and return (failed test names, all test names). Raises if the run broke in any other way."""
+    (CACHE / "sim" / sim_module / f"{sim}_{tag}" / "results.xml").unlink(missing_ok=True)   # never read a stale one
+    if not _run_watched(module=sim_module, sim=sim, tag=tag, **kwargs):
+        failed, ran = _cases(sim_module, sim, tag)      # no results.xml (build error, crash): raises here
+        assert failed, f"{sim_module}/{tag}: the run failed but no cocotb test failed (harness problem)"
+        return failed, ran
+    return _cases(sim_module, sim, tag)
+
+
+def _apply(text, edits, what):
+    if isinstance(edits, tuple):
+        edits = [edits]
+    for old, new in edits:
+        assert text.count(old) == 1, f"mutant {what}: {old!r} occurs {text.count(old)}x"
+        text = text.replace(old, new)
+    return text
+
+
+def check_mutants(*, module, files, mutants, run, report=None):
+    """Run the baseline and every mutant. `files`: every RTL file the testbench builds (repo-relative paths);
+    `run(overrides, tag)` builds the testbench with {rtl_path: replacement_path} substituted and returns
+    (failed test names, all test names)."""
+    names = [m[0] for m in mutants]
+    assert len(set(names)) == len(names)
+    work = CACHE / "mutants" / module
+
+    def materialize(name, per_file):
+        d = work / name
+        d.mkdir(parents=True, exist_ok=True)
+        out = {}
+        for f, edits in per_file.items():
+            text = _apply((REPO / f).read_text(), edits, name) if edits else (REPO / f).read_text()
+            (d / f.replace("/", "_")).write_text(text)
+            out[f] = str(d / f.replace("/", "_"))
+        return out
+
+    failed, ran = run(materialize("baseline", {f: None for f in files}), "baseline")
+    assert not failed, f"{module}: the unmodified RTL fails through the mutation path: {failed}"
+
+    rows, escaped = [], []
+    for name, f, edits in mutants:
+        failed, ran = run(materialize(name, {f: edits}), name)
+        if failed:
+            rows.append((name, "all %d tests" % len(ran) if len(failed) == len(ran) else ", ".join(failed)))
+        else:
+            escaped.append(name)
+            rows.append((name, "**SURVIVED**"))
+    caught = len(mutants) - len(escaped)
+    summary = f"mutation {module}: {caught}/{len(mutants)} caught" + (f", SURVIVED: {', '.join(escaped)}" if escaped else "")
+    table = ["| Mutant | Caught by |", "|---|---|"] + [f"| `{n}` | {c} |" for n, c in rows]
+    out = CACHE / "reports"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{report or module}_mutation.md").write_text(summary + "\n\n" + "\n".join(table) + "\n")
+    print("\n" + summary + "\n" + "\n".join(table))
+    assert not escaped, summary

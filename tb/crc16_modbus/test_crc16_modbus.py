@@ -3,17 +3,18 @@
 The CRC has no clock or baud dependence (pure synchronous logic, one byte per clock), so the SPEC's CLK_HZ x baud matrix
 adds nothing here: one clock, the 100 MHz default. The sim clock only has to exist.
 
-test_crc16_modbus_mutants (marker `mutation`: `make mutate`, not `make test`) is the mutation check: the RTL is damaged in a number of ways (wrong polynomial, wrong
-bit order, wrong init, clear ignored, value not held, ...) and the testbench must fail on every one of them.
+test_crc16_modbus_mutants (marker `mutation`: `make mutate`, not `make test`) is the mutation check: the RTL is damaged
+in a number of ways (wrong polynomial, wrong bit order, wrong init, clear ignored, value not held, ...) and the testbench
+must fail on every one of them (tb/common/mutate.py).
 """
 
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
 
 from common.cocotb_util import clock_period_ps
-from common.simrun import CACHE, REPO, run_cocotb
+from common.mutate import check_mutants, mutation_env, run_bench
+from common.simrun import run_cocotb
 
 TB_DIR = Path(__file__).resolve().parent
 CLK_HZ = 100_000_000
@@ -46,19 +47,19 @@ MUTANTS = [
 ]
 
 
-def _run(sim, nframes, ntrials, seed, tag, *, module="crc16_modbus", rtl=RTL):
-    run_cocotb(
-        module=module,
+def _args(nframes, ntrials, rtl=RTL, extra_env=None):
+    return dict(
         toplevel="crc16_top",
         sources=[rtl, TOP],
         cocotb_module="tb_crc16_modbus",
         tb_dir=TB_DIR,
-        sim=sim,
         parameters={"CLK_PERIOD_PS": clock_period_ps(CLK_HZ)},
-        env={"NFRAMES": nframes, "NTRIALS": ntrials},
-        tag=tag,
-        seed=seed,
+        env={"NFRAMES": nframes, "NTRIALS": ntrials, **(extra_env or {})},
     )
+
+
+def _run(sim, nframes, ntrials, seed, tag):
+    run_cocotb(module="crc16_modbus", sim=sim, tag=tag, seed=seed, **_args(nframes, ntrials))
 
 
 @pytest.mark.parametrize("sim", ["icarus", "verilator"])
@@ -72,46 +73,10 @@ def test_crc16_modbus_volume(seed):
     _run("verilator", 10_000, 20_000, seed, "volume")
 
 
-def _failed_tests(build_dir):
-    root = ET.parse(build_dir / "results.xml").getroot()
-    return [tc.get("name") for tc in root.iter("testcase") if tc.find("failure") is not None or tc.find("error") is not None]
-
-
 @pytest.mark.mutation
 def test_crc16_modbus_mutants(seed):
-    """Every mutant must make at least one cocotb test fail (a build error or a harness error does not count)."""
-    src = (REPO / RTL).read_text()
-    names = [m[0] for m in MUTANTS]
-    assert len(set(names)) == len(names)
-    work = CACHE / "mutants" / "crc16_modbus"
-    work.mkdir(parents=True, exist_ok=True)
+    """Every mutant must make at least one cocotb test fail (see common/mutate.py)."""
+    def run(overrides, tag):
+        return run_bench("crc16_modbus_mut", "icarus", tag, seed=seed, **_args(20, 40, overrides[RTL], mutation_env()))
 
-    # baseline through the very same path: the unmodified RTL must pass, or "caught" would mean nothing
-    base = work / "baseline"
-    base.mkdir(exist_ok=True)
-    (base / "crc16_modbus.v").write_text(src)
-    _run("icarus", 20, 40, seed, "baseline", module="crc16_modbus_mut", rtl=str(base / "crc16_modbus.v"))
-
-    caught, escaped, report = [], [], []
-    for name, old, new in MUTANTS:
-        assert src.count(old) == 1, f"mutant {name}: pattern {old!r} occurs {src.count(old)}x in {RTL}"
-        d = work / name
-        d.mkdir(exist_ok=True)
-        (d / "crc16_modbus.v").write_text(src.replace(old, new))
-        try:
-            _run("icarus", 20, 40, seed, name, module="crc16_modbus_mut", rtl=str(d / "crc16_modbus.v"))
-        except (AssertionError, SystemExit):             # the cocotb runner exits when a test fails
-            # a caught mutant leaves a results.xml with failing test cases; a build error / crash does not (it raises)
-            by = _failed_tests(CACHE / "sim" / "crc16_modbus_mut" / f"icarus_{name}")
-            assert by, f"mutant {name}: the run failed but no cocotb test failed (harness problem)"
-            caught.append(name)
-            report.append(f"caught   {name:28s} by {', '.join(by)}")
-        else:
-            escaped.append(name)
-            report.append(f"ESCAPED  {name}")
-    summary = f"mutation: {len(caught)}/{len(MUTANTS)} caught" + (f", ESCAPED: {', '.join(escaped)}" if escaped else "")
-    out = CACHE / "reports"
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "crc16_modbus_mutation.txt").write_text(summary + "\n" + "\n".join(report) + "\n")
-    print("\n" + summary + "\n" + "\n".join(report))
-    assert not escaped, summary
+    check_mutants(module="crc16_modbus", files=[RTL], mutants=[(n, RTL, (o, w)) for n, o, w in MUTANTS], run=run)

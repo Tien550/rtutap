@@ -44,7 +44,7 @@ clock**, no table and no block RAM (an unrolled XOR network).
   ignored alone, value not held with `valid` low, `valid` inverted, wrong reset value, `rst` losing to `valid`, `ok` on the
   low byte only / inverted, output bytes swapped) are run through the same testbench on Icarus; **20/20 caught**. The
   unmodified RTL goes through the same path first (baseline must pass), and a mutant only counts as caught if cocotb
-  tests actually failed (build errors do not). Per-mutant report with the failing tests: `$RTUTAP_CACHE/reports/crc16_modbus_mutation.txt`.
+  tests actually failed (build errors do not). Per-mutant report with the failing tests: `$RTUTAP_CACHE/reports/crc16_modbus_mutation.md`.
   Run with `make mutate` (not part of `make test`; `make test-full` runs it). Result of the last run:
 
 | Mutant | Caught by |

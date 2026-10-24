@@ -12,6 +12,8 @@ the user pushes (and again when something in it changes).
     (`tb/common/simrun.py` adds it; `make lint` passes it too) — check the runner's Verilator accepts it;
   - the gate commands: `make lint`, `make test` (fast set), and decide whether CI should also run `make test-full`
     (about the length of a phase gate; see the wall-clock number in the Phase 1 report);
+  - **decision (user): CI also runs `make mutate`** (new step after `make test-rtl`; the `rtl` job runs `test-rtl`, which skips mutation checks).
+    Implement it in ci.yml together with the other updates in this list;
   - the `rtl` job runs `make test-rtl`; tests are now under `tb/<module>/` with pytest marker `full`.
 - [ ] **Verify the pinned OSS CAD Suite release** (`version: "2026-10-23"`): the tag exists upstream, but its tool
   versions were never compared with the minimums in `scripts/check_toolchain.sh` (Icarus ≥ 12.0, Verilator ≥ 5.032,
@@ -25,7 +27,7 @@ the user pushes (and again when something in it changes).
 
 - [ ] `git status` clean, nothing from `backups/`, `*.bin *.inc *.prg *.elf *.hex .pio/` staged (see `.gitignore`).
 - [ ] No CRLF in `*.v *.py *.sh Makefile *.yml` (`git ls-files --eol`).
-- [ ] `make mutate` green (it is part of `make test-full`; CI runs only `make test-rtl`, which skips it: decide whether CI should run it).
+- [ ] `make mutate` green (it is part of `make test-full`).
 - [ ] `make test-full` green with the seed printed in the log (a failing run prints `RTUTAP_SEED=<n>`).
 
 ## Open items to re-check

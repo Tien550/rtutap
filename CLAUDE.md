@@ -33,8 +33,18 @@ backups/                           flash dumps from the board — git-ignored, N
 ## Simulation (WSL Ubuntu; details: docs/ag32/SIM_FLOW.md)
 
 - Run from Windows: `.\scripts\wsl-make.ps1 test` (or `check`, `lint`, `test-<module>`, `synth`). Build output lives in `~/.cache/rtutap` inside WSL, never on `/mnt/d`.
-- **`make test` is the gate for every phase** (CI only runs after the user pushes). Failures print the seed; repeat with `RTUTAP_SEED=<n>`.
+- **`make test` is the everyday gate; at every phase gate also run `make test-full`** (CI only runs after the user pushes). Failures print the seed; repeat with `RTUTAP_SEED=<n>`.
+- **Mutation check, required for every RTL module:** damage the RTL on purpose (wrong polynomial/order/sense, off-by-one tick, ignored flag, state not
+  held, ...) and the module's tests must fail on every mutant. Mutants live in `tb/<module>/test_<module>.py` (pytest marker `mutation`, helper
+  `tb/common/mutate.py`); run `make mutate` (all) / `make mutate-<module>`; `make test-full` runs them, `make test` does not. A mutant that survives is
+  **reported** (and the test strengthened), never weakened or dropped. Keep the mutant → caught-by table in the module's doc under docs/.
 - Repo files are LF (`.gitattributes`, `core.autocrlf=false`): don't write CRLF into `*.v *.py *.sh Makefile *.yml`.
+
+## Records
+
+- **Anything worth keeping must be written to `docs/` in the repo, never only reported in chat** — mutation lists and results, measurements, calibration
+  numbers, decisions and their reasons. `/clear` erases the chat context; the repo is the only memory that survives. Put it in the module's doc
+  (e.g. docs/uart.md, docs/crc16.md) or the matching docs/ag32 file, in the same commit as the work.
 
 ## Token discipline
 

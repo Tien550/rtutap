@@ -6,7 +6,7 @@ MODE=volume: 10k random bytes for every parity/stop combo at 115200 baud. Otherw
 import random
 
 import cocotb
-from cocotb.triggers import ClockCycles, FallingEdge, ReadOnly, RisingEdge, Timer
+from cocotb.triggers import ClockCycles, FallingEdge, ReadOnly, RisingEdge, Timer, with_timeout
 
 from common.baud import baud_inc
 from common.cocotb_util import reset
@@ -51,11 +51,14 @@ async def loopback_random_bytes(dut):
                     await Timer(int(random.random() * 3 * char_bits(par, stop2) * bit_ps), "ps")
                 dut.in_data.value = x
                 dut.in_valid.value = 1
-                await FallingEdge(dut.in_ready)  # taken at this clock edge; see TxBench.push for why we wait one more edge
+                await with_timeout(FallingEdge(dut.in_ready), int(100 * bit_ps), "ps")  # taken at this clock edge; see TxBench.push for why we wait one more edge
                 await RisingEdge(dut.clk)
                 dut.in_valid.value = 0
-            while int(dut.busy.value):
+            for _ in range(1000):   # a busy that never falls must fail the test, not hang it
+                if not int(dut.busy.value):
+                    break
                 await Timer(int(bit_ps), "ps")
+            assert not int(dut.busy.value), "busy never fell"
             await Timer(int(2 * bit_ps), "ps")
             what = f"{baud} {combo_name(par, stop2)}"
             assert [r[0] for r in rx] == data, f"{what}: {len(rx)} bytes received, {len(data)} sent"

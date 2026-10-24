@@ -45,9 +45,64 @@ Source: `rtl/baud_gen.v`, `rtl/uart_rx.v`, `rtl/uart_tx.v`. Tests: `tb/baud_gen/
 
 ## Mutation checks
 
-**None yet for baud_gen, uart_rx or uart_tx**: the mutation check (`make mutate`, see docs/crc16.md for the pattern) was
-introduced with crc16_modbus in Phase 2. There is no mutant table for the Phase 1 modules to record here until those
-checks are written.
+`make mutate-baud_gen`, `make mutate-uart_rx`, `make mutate-uart_tx` (all part of `make mutate` / `make test-full`, not of `make test`).
+Helper `tb/common/mutate.py` (see its docstring): each mutant is a one-place edit of the RTL (the text must occur exactly once); the module's fast
+testbench is built against the damaged copy and must FAIL at least one cocotb test. The unmodified RTL goes through the same path first. A build
+error, a crash or a hang does not count as caught (a watchdog kills a run after 900 s and reports a harness error). Configuration: baud_gen Icarus,
+uart_rx and uart_tx Verilator, all at 48 MHz, fast set (uart_tx: the uart_tx bench and the TX→RX loopback both run on every mutant).
+
+History: these checks were first done by hand in earlier sessions and never saved (reported then: baud_gen 2/2, uart_rx 8/8, uart_tx 10/10). Automating
+them (2026-10-25) re-created the known mutants and added more: uart_rx's eight known mutants were all caught on the first run (plus two new ones);
+for uart_tx, six known + four new; for baud_gen the two known ones are not recorded by name, so five were chosen. **Two baud_gen mutants
+survived the existing tests and the tests were strengthened** (the mutants were not changed):
+
+- `zero_increment_ticks` (tick16 held high when `baud_inc = 0`): the old test counted rising edges of `tick16`, and a tick stuck high has none. The test now
+  checks the level on every clock.
+- `reset_leaves_tick` (`tick16` keeps its value during reset): the old test asserted reset at a random time, hitting the one clock where `tick16` is high
+  with probability about 1/5000. Reset is now also asserted on the clock right after a tick.
+
+Also added while automating: every wait that could hang the simulation on a broken DUT now has a timeout (baud_gen `next_tick`, uart_tx `push`,
+the loopback's `in_ready` / `busy` waits), so a bad RTL fails the test instead of running forever.
+
+### baud_gen: 5/5 caught
+
+| Mutant | Caught by |
+|---|---|
+| `acc_loses_remainder` | tick_rate_matrix |
+| `tick_on_wrong_bit` | tick_is_one_clock_wide, zero_increment_stops_ticks, reset_clears_phase |
+| `zero_increment_ticks` | zero_increment_stops_ticks |
+| `reset_keeps_phase` | all 5 tests |
+| `reset_leaves_tick` | reset_clears_phase |
+
+### uart_rx: 10/10 caught
+
+| Mutant | Caught by |
+|---|---|
+| `single_sample_vote` | spike_on_sample_points |
+| `synchronizer_reset_to_1` | rxd_low_through_reset |
+| `start_edge_inside_character` | random_bytes_all_combos, back_to_back, remote_offset_2p5_percent, glitch_on_idle_rejected, spike_on_sample_points, rxd_low_through_reset, power_up_without_reset |
+| `level_triggered_start` | spike_on_sample_points, break_condition, rxd_low_through_reset, power_up_without_reset |
+| `parity_sense_swapped` | all 12 tests |
+| `second_stop_bit_unchecked` | framing_error_stop_low |
+| `false_start_accepted` | glitch_on_idle_rejected, spike_on_sample_points |
+| `parity_err_set_on_break` | break_condition |
+| `data_msb_first` | all 12 tests |
+| `framing_err_never_reported` | framing_error_stop_low, break_condition |
+
+### uart_tx: 10/10 caught
+
+| Mutant | Caught by |
+|---|---|
+| `parity_sense_swapped` | all 7 tests |
+| `second_stop_bit_ignored` | encode_all_combos_back_to_back, encode_with_idle_gaps, line_cfg_latched_at_accept, loopback_random_bytes |
+| `busy_only_while_active` | encode_all_combos_back_to_back, encode_with_idle_gaps, line_cfg_latched_at_accept, zero_baud_inc_holds_then_sends, power_up_without_reset, loopback_random_bytes |
+| `gap_before_next_char` | encode_all_combos_back_to_back |
+| `bits_of_15_ticks` | encode_all_combos_back_to_back, encode_with_idle_gaps, line_cfg_latched_at_accept, zero_baud_inc_holds_then_sends, reset_mid_character, power_up_without_reset |
+| `line_cfg_not_latched` | line_cfg_latched_at_accept |
+| `data_not_latched` | encode_all_combos_back_to_back, encode_with_idle_gaps, line_cfg_latched_at_accept, loopback_random_bytes |
+| `data_msb_first` | all 7 tests |
+| `char_done_never` | encode_all_combos_back_to_back, encode_with_idle_gaps, line_cfg_latched_at_accept, power_up_without_reset |
+| `in_ready_only_when_idle` | encode_all_combos_back_to_back, encode_with_idle_gaps, line_cfg_latched_at_accept, loopback_random_bytes |
 
 ## Real synthesis (native AG32 flow: Yosys 0.61 + Supra, build only, 2026-10-24)
 

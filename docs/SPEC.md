@@ -127,9 +127,14 @@ docs/event_format.md, which is normative; this is the summary):
 Environment: simulation runs in WSL Ubuntu (see docs/ag32/SIM_FLOW.md):
 Icarus 12, Verilator 5, Yosys, GTKWave, cocotb + pytest in ~/.venvs/rtutap.
 Build directories under ~/ (not /mnt/d). Makefile targets: `make lint`,
-`make test` (fast everyday set, target < 5 min), `make test-full` (adds the volume runs and the full matrix; run it at
-every phase gate), `make test-<module>`, `make synth`, `make waves-<module>`. Volume tests are marked `full`.
-Seeded randomness; print the seed on failure.
+`make test` (fast everyday set, target < 5 min), `make test-full` (adds the volume runs, the full matrix and
+`make mutate`; run it at every phase gate), `make test-<module>`, `make mutate` / `make mutate-<module>`, `make synth`,
+`make waves-<module>`. Volume tests are marked `full`, mutation checks `mutation`. Seeded randomness; print the seed on failure.
+
+Mutation check (required for every module): the RTL is damaged on purpose (wrong polynomial, bit order or parity sense,
+off-by-one tick, ignored flag, state not held, ...) and the module's testbench must fail on every mutant (a failing
+cocotb test; a build error or a hang does not count). A surviving mutant is reported and the test strengthened, never
+the mutant weakened. The mutants and which test catches each are listed in the module's doc under docs/.
 
 Default matrix: CLK_HZ ∈ {12 MHz, 48 MHz, 100 MHz} ×
 baud ∈ {1200, 9600, 19200, 38400, 115200}, unless noted.

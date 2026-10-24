@@ -7,7 +7,7 @@ ideal bit grid (+-2 clocks). The feeder drives in_valid/in_data with plain valid
 
 import bisect
 
-from cocotb.triggers import ClockCycles, Edge, FallingEdge, RisingEdge, Timer
+from cocotb.triggers import ClockCycles, Edge, FallingEdge, RisingEdge, Timer, with_timeout
 from cocotb.utils import get_sim_time
 
 from common.baud import baud_inc
@@ -90,7 +90,9 @@ class TxBench:
         d = self.dut
         d.in_data.value = x
         d.in_valid.value = 1
-        await FallingEdge(d.in_ready)  # the byte was taken at this clock edge
+        # a DUT that never takes the byte must fail the test, not hang the simulation (a full holding register frees up
+        # within one character time)
+        await with_timeout(FallingEdge(d.in_ready), int(100 * self.bit_ps), "ps")  # the byte was taken at this clock edge
         # Icarus fires this callback before the other signals derived from the same register (busy) have updated, so
         # nothing may be read here. Move to the next clock edge: after a RisingEdge every signal still holds its
         # pre-edge value, i.e. one consistent state. in_ready is low there (the holding register is full), so in_valid
@@ -114,7 +116,7 @@ class TxBench:
         t0 = get_sim_time("ps")
         while int(d.busy.value):
             await Timer(int(self.bit_ps), "ps")
-            assert get_sim_time("ps") - t0 < 1e5 * self.bit_ps, "busy never fell"
+            assert get_sim_time("ps") - t0 < 1e3 * self.bit_ps, "busy never fell"
         await Timer(int(self.bit_ps), "ps")
 
     # ---- decoding / checking -----------------------------------------------------------------------------------
