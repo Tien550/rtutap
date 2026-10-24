@@ -7,6 +7,8 @@ description: Build the AG32 (AG32VF103, agrv2k_103) FPGA logic and CPU firmware 
 
 Sources and background: `docs/ag32/BUILD_FLOW.md` (§3, §5.1a, §8). Don't re-read the SDK; this procedure is complete.
 **Hard rules (CLAUDE.md):** never write option bytes / change read protection; local git only; never commit `backups/`, bitstreams, `.pio`; log to files and show only summary/errors/warnings.
+**Flash policy:** ask the user once per session before the first `-Flash`; after approval, re-flashing `platform/ag32/trial/*` logic + firmware with this skill is allowed for the rest of that session. Anything else that writes the board (restore, `mass_erase`) needs a fresh OK.
+**Narrow option-area exception (`pio -t logic`):** `build_flash.ps1 -Flash` enforces it — before flashing it requires `board = agrv2k_103` and no `board_upload.logic_address` other than `0x80027000`; after `flash_logic` it requires the line `agrv wrote fpga configuration at 0x80027000` and **no** option/protection/complement/unlock text and no `Warn`/`Error` other than `Adding extra erase range`. If a guard fails the script throws `STOP and ask the user` (firmware is not flashed) — **stop and report to the user; do not retry, do not work around it.** Never run `pio -t logic` outside this script.
 
 Variables: `$P` = project dir (default `platform\ag32\trial\ag32_probe`), env `debug`, SDK tools via `%USERPROFILE%\.platformio` (symlinks to `D:\TT\AgRV_pio`, read-only).
 
@@ -15,7 +17,7 @@ Variables: `$P` = project dir (default `platform\ag32\trial\ag32_probe`), env `d
 - Board: `board = agrv2k_103` (100 MHz), `upload_protocol = debug_tool = cmsis-dap-openocd`, `logger_if = UART0`, `monitor_speed = 115200`, `board_logic.device = AGRV2KL100`.
 - `platformio.ini` option lines must not start with spaces.
 
-## 1. Build + flash (scripts, summary-only output)
+## 1. Build + flash (scripts, summary-only output; `-Flash` writes the board — see flash policy above)
 ```powershell
 # build logic + firmware, NO board access
 .\.claude\skills\ag32-build-flash\build_flash.ps1 -Project platform\ag32\trial\ag32_probe -Logic

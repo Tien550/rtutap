@@ -41,8 +41,25 @@ if ($Logic) {
 }
 Step 'firmware' "`"$pio`" run -e $Env" $proj
 if ($Flash) {
+  # ---- Guard 1 (CLAUDE.md): `pio -t logic` may only run for board agrv2k_103 with the FPGA config address unchanged (0x80027000)
+  $ini    = Get-Content (Join-Path $proj 'platformio.ini')
+  $board  = ($ini | Where-Object { $_ -match '^\s*board\s*=\s*\S+' } | Select-Object -First 1) -replace '^\s*board\s*=\s*(\S+).*$', '$1'
+  $laLine = $ini | Where-Object { $_ -match '^\s*board_upload\.logic_address\s*=' } | Select-Object -First 1
+  if ($board -ne 'agrv2k_103') { throw "STOP and ask the user: board is '$board', the flash rule only covers agrv2k_103." }
+  if ($laLine -and ($laLine -notmatch '=\s*0x80027000\s*$')) { throw "STOP and ask the user: logic address changed ($laLine); only 0x80027000 is allowed." }
+
   if ($Logic -or (Get-ChildItem (Join-Path $proj 'logic') -Filter *.bin -ErrorAction SilentlyContinue)) {
     Step 'flash_logic' "`"$pio`" run -e $Env -t logic" $proj
+    # ---- Guard 2: the log must contain the expected line and no option-byte / protection related text, no other Warn/Error
+    $fl = Get-Content (Join-Path $logdir 'flash_logic.log')
+    $okLine = $fl | Select-String -SimpleMatch 'agrv wrote fpga configuration at 0x80027000'
+    $odd = @($fl | Where-Object { ($_ -match '(?i)\b(option|options|protect|protection|complement|unlock)\b') -or
+                                  (($_ -match '^\s*(Warn|Error)\s*:') -and ($_ -notmatch 'Adding extra erase range')) })
+    if (-not $okLine -or $odd.Count -gt 0) {
+      $odd | Select-Object -First 5 | ForEach-Object { "   UNEXPECTED: " + $_.Trim() }
+      throw "STOP and ask the user: flash_logic log differs from the approved pattern (expected line present: $([bool]$okLine), unexpected lines: $($odd.Count)). Firmware was NOT flashed."
+    }
+    "   guard OK: 'wrote fpga configuration at 0x80027000', no option-byte/protection text, no new warnings"
   }
   Step 'flash_firmware' "`"$pio`" run -e $Env -t upload" $proj
   "NOTE: pio leaves the CPU halted. Run reset_run_uart.ps1 to start it and read the UART."
