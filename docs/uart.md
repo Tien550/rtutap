@@ -41,7 +41,13 @@ Source: `rtl/baud_gen.v`, `rtl/uart_rx.v`, `rtl/uart_tx.v`. Tests: `tb/baud_gen/
 - uart_rx remote baud offset, back-to-back characters, all 6 parity/stop combos, 12/48/100 MHz, 9600/38400/115200:
   first failing offset **−4.0 … −4.5 % (remote faster)** and **+4.5 … +5.5 % (remote slower)**. Requirement: ±2.5 %.
   Reports are written to `$RTUTAP_CACHE/reports/uart_rx_offset_*.txt` by the sweep test.
-- Synthesis estimate (generic Yosys LUT4): baud_gen 83 LUT4 / 33 FF, uart_rx 50 LUT4 / 41 FF, uart_tx 54 LUT4 / 34 FF.
+- Synthesis estimate (generic Yosys LUT4): baud_gen 83 LUT4 / 33 FF, uart_rx 51 LUT4 / 41 FF, uart_tx 54 LUT4 / 34 FF.
+
+## Mutation checks
+
+**None yet for baud_gen, uart_rx or uart_tx**: the mutation check (`make mutate`, see docs/crc16.md for the pattern) was
+introduced with crc16_modbus in Phase 2. There is no mutant table for the Phase 1 modules to record here until those
+checks are written.
 
 ## Real synthesis (native AG32 flow: Yosys 0.61 + Supra, build only, 2026-10-24)
 
@@ -61,9 +67,9 @@ tx about 3-4 LUT4 and 1 FF, baud_gen about 1 LUT4 and 1-3 FF), so the "module on
 | Module | generic Yosys (`make synth`) | native, differential | native, module only (est.) | native / generic |
 |---|---|---|---|---|
 | baud_gen | 83 LUT4 / 33 FF | 35 / 36 | about 34 / 35 | 0.41 (LUT4), 1.06 (FF) |
-| uart_rx | 50 / 41 | 64 / 54 | about 50 / 40 | about 1.0 |
+| uart_rx | 51 / 41 | 64 / 54 | about 50 / 40 | about 1.0 |
 | uart_tx | 54 / 34 | 50 / 35 | about 46 / 34 | about 0.85 |
-| all three | 187 / 108 | 158 / 125 | about 135 / 108 | 0.84 incl. interface, 0.72 net |
+| all three | 188 / 108 | 158 / 125 | about 135 / 108 | 0.84 incl. interface, 0.72 net |
 
 - The native flow maps the 32-bit adder of baud_gen onto the carry chain (1 LUT4 per bit); the generic `abc -lut 4`
   estimate does not, so it over-counts arithmetic (counters, the 40-bit timestamp) by 2x or more and is about equal for

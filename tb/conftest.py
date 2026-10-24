@@ -24,6 +24,7 @@ def seed():
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "full: volume / full-matrix test, run by `make test-full` only")
+    config.addinivalue_line("markers", "mutation: mutation check, run by `make mutate` (and `make test-full`) only")
 
 
 def pytest_report_header(config):

@@ -3,9 +3,11 @@
 #
 #   make check            toolchain versions
 #   make lint             verilator --lint-only -Wall on every rtl/*.v (+ the self-test DUT)
-#   make test             fast everyday set: test-rtl + test-host (RTL tests marked `full` are skipped)
-#   make test-full        everything: fast set + volume runs + full matrix (run at every phase gate)
+#   make test             fast everyday set: test-rtl + test-host (RTL tests marked `full` or `mutation` are skipped)
+#   make mutate           mutation checks (RTL damaged on purpose, the tests must fail on every mutant), all modules
+#   make test-full        everything: fast set + volume runs + full matrix + make mutate (run at every phase gate)
 #   make test-<module>    fast set of one module, e.g. make test-uart_rx (planned modules without a testbench are skipped)
+#   make mutate-<module>  mutation checks of one module, e.g. make mutate-crc16_modbus
 #   make synth            Yosys generic LUT4 estimate per rtl module (rtutap_core: warn >1000, fail >1500)
 #   make waves-<module>   open the newest waveform in GTKWave (runs the test with WAVES=1 if there is none)
 #
@@ -37,10 +39,10 @@ export WAVES
 # pytest-xdist (if installed): every test cell has its own sim build dir (tag), so cells run in parallel safely.
 XDIST := $(shell $(PY) -c 'import xdist' 2>/dev/null && echo "-n auto")
 
-.PHONY: help check lint test test-full test-rtl test-host synth clean
+.PHONY: help check lint test test-full test-rtl test-host mutate synth clean
 
 help:
-	@sed -n '2,12p' Makefile | sed 's/^# \{0,1\}//'
+	@sed -n '2,14p' Makefile | sed 's/^# \{0,1\}//'
 
 check:
 	@bash scripts/check_toolchain.sh
@@ -56,16 +58,25 @@ lint:
 test: test-rtl test-host
 
 test-rtl:
-	cd tb && $(PY) -m pytest -q -p no:cacheprovider $(XDIST) -m "not full"
+	cd tb && $(PY) -m pytest -q -p no:cacheprovider $(XDIST) -m "not full and not mutation"
 
 test-full: test-host
-	cd tb && RTUTAP_FULL=1 $(PY) -m pytest -q -p no:cacheprovider $(XDIST)
+	cd tb && RTUTAP_FULL=1 $(PY) -m pytest -q -p no:cacheprovider $(XDIST) -m "not mutation"
+	$(MAKE) --no-print-directory mutate
+
+# Mutation checks live in tests marked `mutation` (one per module, tb/<module>/test_<module>.py).
+mutate:
+	cd tb && $(PY) -m pytest -q -p no:cacheprovider $(XDIST) -m mutation
+
+mutate-%:
+	@if [ -d tb/$* ]; then cd tb && $(PY) -m pytest -q -p no:cacheprovider $(XDIST) -m mutation $*; \
+	else echo "mutate-$*: no tb/$*"; exit 2; fi
 
 test-host:
 	cd host && $(PY) -m pytest -q -p no:cacheprovider
 
 test-%:
-	@if [ -d tb/$* ]; then cd tb && $(PY) -m pytest -q -p no:cacheprovider $(XDIST) -m "not full" $*; \
+	@if [ -d tb/$* ]; then cd tb && $(PY) -m pytest -q -p no:cacheprovider $(XDIST) -m "not full and not mutation" $*; \
 	elif echo " $(PLANNED) " | grep -q " $* "; then echo "test-$*: skipped (planned, no testbench yet)"; \
 	else echo "test-$*: unknown module (no tb/$*, not in PLANNED)"; exit 2; fi
 

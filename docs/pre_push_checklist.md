@@ -25,6 +25,7 @@ the user pushes (and again when something in it changes).
 
 - [ ] `git status` clean, nothing from `backups/`, `*.bin *.inc *.prg *.elf *.hex .pio/` staged (see `.gitignore`).
 - [ ] No CRLF in `*.v *.py *.sh Makefile *.yml` (`git ls-files --eol`).
+- [ ] `make mutate` green (it is part of `make test-full`; CI runs only `make test-rtl`, which skips it: decide whether CI should run it).
 - [ ] `make test-full` green with the seed printed in the log (a failing run prints `RTUTAP_SEED=<n>`).
 
 ## Open items to re-check
