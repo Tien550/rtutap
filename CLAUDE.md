@@ -3,10 +3,14 @@
 RTUtap is an RS-485 Modbus-RTU tap on an AGM **AG32** (board **AG32VF103**; RISC-V MCU + FPGA). The FPGA holds
 `rtutap_core` and a register block; the CPU reads/writes it, gets interrupts, and bridges to a PC over USB CDC.
 
+**Source of truth for WHAT to build: [docs/SPEC.md](docs/SPEC.md)** (architecture, RTL requirements, host tool, test strategy,
+phases, repo layout). This file keeps HOW to work (process, safety, platform facts). If they conflict, ask the user.
+
 ## Layout
 
 ```text
 CLAUDE.md                          this file (keep short)
+docs/SPEC.md                       project specification v1.1 — WHAT to build
 .claude/skills/ag32-build-flash/   verified build + flash + UART-check procedure  ← use this skill for any board work
 docs/ag32/                         AG32 SDK recon (answers most questions — read before opening the SDK)
 platform/ag32/                     AG32 code (PlatformIO projects, FPGA logic)
@@ -19,6 +23,7 @@ backups/                           flash dumps from the board — git-ignored, N
 - **Never write option bytes and never change read protection** — no exceptions, except the single narrow one below. Forbidden: `options_write`, `options_erase`, `lock`/`unlock`/`wipe`, `lock_flash`, `pio -t lock|unlock|wipe`, `oo -o/-u/-p/-L`, and anything else that touches option bytes or RP. The `option byte complement error` printed by `agrv options_read` (register `0x3fffffd`) is an **open question — do not try to fix it** (docs/ag32/OPEN_QUESTIONS.md E8).
   - **Only exception: `pio run -e debug -t logic`** (records the FPGA config address in a field that may be part of the option area — **[U]**). Allowed **only if ALL hold**: (1) run through the `ag32-build-flash` skill script (`build_flash.ps1 -Flash`); (2) board = `agrv2k_103` and the FPGA config address is unchanged = `0x80027000` (no `board_upload.logic_address` override); (3) the log shows the same line `agrv wrote fpga configuration at 0x80027000` and **no** option-byte/protection-related text, no new warning or error (the script checks 1–3 and aborts). **If anything differs (address, board, new warning, error): STOP and ask the user.**
 - **Flashing policy:** ask the user **once per session** before the first flash. After they approve, re-flashing the trial projects' logic + firmware (`platform/ag32/trial/*`, e.g. `ag32_probe`, `rtutap`) **via the skill** is allowed for the rest of that session. Everything else that writes the board (flash restore from `backups/`, `mass_erase`, any non-skill write) and any Windows driver change still needs a fresh OK.
+- **Privilege:** never use `wsl -u root`, or any other way around `sudo` (password prompts, root shells, privilege tricks), without asking the user first — even for an install they already approved.
 - **Git:** local commits only; no remote, no push. **Never commit** vendor firmware, flash dumps, bitstreams (`*.bin`, `*.inc`, `*.prg`), `.elf/.hex`, `.pio/`, Supra/Yosys work dirs (see `.gitignore`).
 - **The AG32 SDK (`D:\TT\AgRV_pio`) is read-only** and symlinked into `C:\Users\User\.platformio`. Copy examples out before building. Never run `.presetup.ps1`, `setup.py`, `update.py`.
 - Facts in docs/ag32 are tagged **[V]** verified, **[I]** inferred, **[U]** unknown. Don't fill gaps from knowledge of other MCUs.

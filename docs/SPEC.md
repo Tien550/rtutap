@@ -1,0 +1,178 @@
+# RTUtap — Specification v1.1
+
+RTUtap is an FPGA-based Modbus RTU bus analyzer and USB–RS485 adapter with
+hardware frame detection, on-the-fly CRC checking and microsecond timestamps.
+Hardware: AGM AG32VF103 (RISC-V CPU + FPGA fabric) + external MAX3485.
+
+Process rules (phases, approvals, commits, token discipline, board safety)
+live in CLAUDE.md. AG32 platform facts live in docs/ag32/.
+
+## 1. Architecture
+
+    PC host tool ◄─USB─► AG32 CPU (firmware) ◄─APB window─► FPGA (rtutap_core) ─► MAX3485 ─► RS485 A/B
+
+- FPGA (rtl/): everything timing-critical on the RS485 side.
+- CPU (platform/ag32/): moves event words to the host and host commands to
+  core registers. No protocol logic in firmware.
+- Host (host/): Python package for decoding, Modbus parsing, display, export.
+
+Modes:
+- SNIFF: passive listen (DE = 0); every byte on the bus becomes events.
+- ADAPTER: host sends frames; FPGA transmits with automatic DE and optional
+  CRC append, and still reports all bus traffic (own TX flagged).
+- LOOPBACK: TX routed internally to RX, transceiver disabled (self-test).
+
+The host infers master/slave direction from Modbus request/response
+alternation; it cannot be known electrically on a half-duplex pair.
+
+## 2. Platform facts (verified on hardware, see docs/ag32/)
+
+- FPGA clock seen by user logic: bus_clock = 100 MHz (measured).
+- The CPU accesses user logic through the AHB→APB window at 0x60000000.
+  Every AHB slave must explicitly drive its ready outputs (see CLAUDE.md).
+- Trial design ag32_probe: 81 LUT4, 151 FF, Fmax ≈ 208 MHz. It is the
+  starting point for the Phase 7 platform wrapper.
+- Host link: the AG32 native USB (CDC) is the goal. Open question: is the
+  chip's USB wired to a connector on this board? Fallback: UART0 through the
+  DAP-Link virtual COM port at the highest reliable baud rate.
+
+## 3. RTL requirements (rtl/)
+
+General:
+- Synthesizable Verilog-2005 only; no SystemVerilog, no vendor primitives.
+- Single clock domain; parameter CLK_HZ (default 100_000_000). Tests also run
+  at 12 MHz and 48 MHz to keep the core portable.
+- Synchronous active-high reset `rst`; 2-FF synchronizer on async RX input.
+- No magic numbers; derive timing from parameters/registers.
+- Clean `verilator --lint-only -Wall` (document any waiver).
+- Target: core < 1500 LUT4 (Yosys generic estimate) and must meet 100 MHz.
+
+Modules:
+1. baud_gen: fractional (phase-accumulator) 16× baud tick; error < 0.5%
+   for 1200…115200 at every tested CLK_HZ.
+2. uart_rx: 16× oversampling, 3-sample majority vote at bit center, false
+   start rejection (glitch < ½ bit), parity N/E/O, 1 or 2 stop bits; outputs
+   data, parity_err, framing_err, break.
+3. uart_tx: same line config; back-to-back characters without gaps.
+4. crc16_modbus: poly 0xA001 (reflected 0x8005), init 0xFFFF, byte-wise.
+   A frame is valid when the CRC over the whole frame, including its CRC, is 0.
+5. timestamp: free-running 40-bit µs counter (~12.7 days) with rollover event.
+6. frame_detector:
+   - char_bits = 1 + 8 + parity + stop (from line config);
+   - t1.5 / t3.5 from char time; above 19200 baud use fixed 750 µs / 1750 µs
+     (Modbus serial line spec); both overridable by register;
+   - gap ≥ t3.5 ends a frame; t1.5 < gap < t3.5 inside a frame flags a gap
+     violation (frame continues);
+   - on-the-fly CRC; length check (min 4, max 256 bytes).
+7. auto_de: assert DE at TX start bit, hold exactly one character (from line
+   config) after the last start bit, then release; never drop DE
+   mid-character for any data pattern.
+8. tx_path: TX FIFO → optional CRC append → wait bus idle ≥ t3.5 →
+   uart_tx + auto_de.
+9. event_fifo: events to the CPU; on full, drop and count, then emit an
+   OVERFLOW event when space returns.
+10. regs: vendor-neutral memory-mapped interface
+    (addr, wdata, we, re, rdata, ready). Registers: CTRL (enable, mode),
+    BAUD_CFG, LINE_CFG, T15/T35 override, STATUS, EVENT_FIFO read (lo/hi),
+    EVENT_COUNT, DROP_COUNT, TX_FIFO write, TX_CTRL (send, append_crc),
+    TIMESTAMP snapshot, VERSION. Documented in docs/registers.md.
+    The AG32 APB adaptation lives in platform/ag32/, not in rtl/.
+11. rtutap_core: top level wiring all modules.
+
+Default event word (64-bit; finalize in Phase 0, document in
+docs/event_format.md):
+- [63:60] type: SOF, BYTE, EOF, OVERFLOW, TS_ROLLOVER, TX_DONE
+- [59:52] flags
+  - BYTE: parity_err, framing_err, break, gap_violation_before, own_tx
+  - EOF: crc_ok, any_parity_err, any_framing_err, gap_violation,
+    too_short, too_long, overflow_in_frame
+- [51:40] aux: BYTE → data byte; EOF → byte count
+- [39:0]  timestamp (µs)
+
+## 4. Host tool (host/, Python ≥ 3.10)
+
+- Package `rtutap`: transport (pyserial), COBS framing, event decoder,
+  frame assembler, Modbus RTU decoder (FC 01, 02, 03, 04, 05, 06, 0F, 10 and
+  exceptions), request/response pairing with response-time measurement.
+- CLI:
+  - `rtutap sniff --port COMx --baud 9600 --parity E`: live table with time,
+    inferred direction, slave id, function, decoded payload, CRC status,
+    response time, timing warnings;
+  - `rtutap send --slave 1 --fc 03 --addr 0 --count 2` (adapter mode);
+  - `rtutap replay capture.bin` (offline decode);
+  - export `--csv`, `--jsonl`.
+- Link protocol (docs/host_protocol.md): COBS-framed packets
+  `[type u8][seq u8][payload]`. Device→host: EVENTS (k × 8-byte LE event
+  words), STATUS, ACK. Host→device: CONFIG, SET_MODE, SEND_FRAME,
+  GET_STATUS. `seq` detects dropped packets.
+
+## 5. Test strategy
+
+Environment: simulation runs in WSL Ubuntu (see docs/ag32/SIM_FLOW.md):
+Icarus 12, Verilator 5, Yosys, GTKWave, cocotb + pytest in ~/.venvs/rtutap.
+Build directories under ~/ (not /mnt/d). Makefile targets: `make lint`,
+`make test`, `make test-<module>`, `make synth`, `make waves-<module>`.
+Seeded randomness; print the seed on failure.
+
+Default matrix: CLK_HZ ∈ {12 MHz, 48 MHz, 100 MHz} ×
+baud ∈ {1200, 9600, 19200, 38400, 115200}, unless noted.
+
+- baud_gen: measured tick rate vs ideal, error < 0.5%.
+- uart_rx: 10k random bytes for every parity/stop combo; ±2.5% remote baud
+  offset gives zero errors; sweep offset and REPORT (not assert) the limit;
+  glitch < ½ bit on idle → no byte; stop bit low → framing_err; wrong parity
+  → parity_err; break; back-to-back bytes.
+- uart_tx: cocotb UART monitor decodes output; TX→RX loopback 10k bytes.
+- crc16_modbus: `01 03 00 00 00 01` → CRC bytes `84 0A`; 10k random frames
+  vs Python reference; residual = 0 check.
+- frame_detector: split at > t3.5; flag gaps in (t1.5, t3.5); normal below
+  t1.5; fixed timings above 19200; bad CRC → crc_ok = 0; 3-byte and 257-byte
+  frames flagged; register overrides.
+- auto_de: DE high no later than the start bit edge; low within 1 bit time
+  after the final stop bit; never low mid-character (0x00, 0xFF, 0x55,
+  random); back-to-back characters keep DE high.
+- tx_path: waits idle ≥ t3.5 before sending; appended CRC correct.
+- event_fifo: full/empty, drop counting, OVERFLOW event.
+- rtutap_core integration: a cocotb Modbus bus model drives RX with
+  realistic request/response transactions (configurable turnaround, injected
+  errors). The event stream is dumped to a file AND decoded by the real host
+  Python decoder; decoded frames must match what the bus model sent.
+- Host: pytest for COBS, event parsing, frame assembly, every FC and
+  exception, request/response pairing, with fixtures including RTL sim dumps.
+- CI: GitHub Actions skeleton (lint, cocotb, pytest, Yosys stat). It only
+  runs after the final push, so local `make test` is the gate for every phase.
+- Hardware (later, docs/hw_test.md checklist): loopback self-test, sniffing a
+  known-good ESP32 RS485 bridge ↔ STM32 node, DE timing vs logic analyzer.
+
+## 6. Phases (each ends with tests passing and my approval)
+
+0. Scaffold: repo tree, Makefile, toolchain check script, CI skeleton,
+   README stub, docs/architecture.md, finalized event format.
+   (Simulation toolchain install: already done.)
+1. baud_gen, uart_rx, uart_tx + tests.
+2. crc16_modbus + tests.
+3. timestamp, frame_detector + tests.
+4. auto_de, tx_path + tests.
+5. event_fifo, regs, rtutap_core + integration test + Yosys report.
+6. Host Python package + CLI + tests + end-to-end with sim dumps.
+7. AG32 platform: APB wrapper (start from platform/ag32/trial/ag32_probe),
+   host link firmware (USB CDC or UART fallback), pin mapping for RX/TX/DE,
+   flashing via the ag32-build-flash skill.
+8. Docs polish: README with block diagram, waveforms, usage, CI badge.
+
+Out of scope for Claude Code: the KiCad carrier board (I do it myself).
+
+## 7. Repository layout
+
+    rtutap/
+    ├── rtl/            synthesizable modules
+    ├── tb/             cocotb testbenches (one folder per module) + bus model
+    ├── platform/ag32/  APB wrapper, firmware, pin constraints, trial/
+    ├── host/           Python package + tests
+    ├── hardware/       KiCad project (mine)
+    ├── docs/           SPEC, architecture, registers, event format,
+    │                   host protocol, hw tests, ag32/
+    ├── scripts/        toolchain check script, helpers
+    ├── .claude/skills/ project skills
+    ├── Makefile
+    └── .github/workflows/ci.yml
