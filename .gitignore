@@ -1,0 +1,55 @@
+# ---- NEVER commit: vendor firmware / flash dumps read from the board ----
+backups/
+*.flashdump
+*.flashdump.bin
+
+# ---- PlatformIO / SCons build output ----
+.pio/
+.sconsign*
+*.elf
+*.hex
+*.bin
+*.objdump
+*.objexp
+*.readelf
+*.map
+
+# ---- AG32 native logic flow (Yosys + Supra) build output ----
+# bitstreams and netlists
+*.inc
+*.prg
+*.rbf
+*.svf
+*.vqm
+*.vx
+*_routed.v
+# work / report directories
+alta_db/
+alta_logs/
+incremental_db/
+quartus_logs/
+simulation/
+db/
+logic_db/
+bc_results/
+# logs and summaries
+map.log
+logic_log.txt
+bc_summary.txt
+*.rpt
+*.rpt.gz
+# Supra/Quartus project files that `pio run -t prelogic` regenerates
+af_*.tcl
+*.qsf
+*.qpf
+*.qws
+*.proj
+*_tmpl.v
+
+# Per-project generated top-level files of the trial (sources are probe.ve + logic/probe_ip.v + logic/ahb2apb.v)
+platform/ag32/trial/ag32_probe/logic/probe.*
+!platform/ag32/trial/ag32_probe/logic/probe_ip.v
+
+# ---- OS ----
+Thumbs.db
+.DS_Store

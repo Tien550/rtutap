@@ -1,0 +1,93 @@
+# AG32 board information (SDK reference board, pins, clocks)
+
+Paths relative to `D:\TT\AgRV_pio`. `B` = `platforms/AgRV/boards`. **[V]** read in source, **[I]** inferred, **[U]** unknown.
+
+> **Important:** the SDK ships **generic reference boards**, not a schematic of *your* physical board. Everything below about LEDs/buttons/connectors describes the SDK's `agrv2k_*` reference board (`B/agrv2k_103/board.ve`). Whether your RTUtap hardware matches it is **[U]** — check against your schematic.
+
+## 1. Board definitions in the SDK
+
+| Board id | `f_cpu` | Flash (`maximum_size`) | SRAM | Logic device | Device ID | Source |
+|---|---|---|---|---|---|---|
+| `agrv2k_103` | 100 MHz | 256 KB | 128 KB | `AGRV2KL100` | `0x40200001` | `B/agrv2k_103.json:6,38-52` [V] |
+| `agrv2k_303` | 200 MHz | 256 KB | 128 KB | `AGRV2KL100` | `0x40200001` | `B/agrv2k_303.json` [V] |
+| `agrv2k_407` | 240 MHz | **1 MB** | 128 KB | `AGRV2KL100` | `0x40200001` | `B/agrv2k_407.json` [V] |
+| `agrv2k_test` | 100 MHz | 256 KB | 128 KB | `AGRV2KL100` | `0x40200001` | `B/agrv2k_test.json` (identical to 103 except `name`) [V] |
+
+- The four `board.asf/.c/.h` are byte-identical; the `board.ve` differ **only** in `SYSCLK` (100 / 200 / 240 / 100) [V] (file diff).
+- All four report the **same** `device_id`; the pre-upload check compares `0X<device_id>:<flash KB>KB`, so only flash size (256 KB vs 1 MB) separates 407 from 103/303 at upload time [V] `builder/common.py:283-286`, `etc/agrv2k.cfg:240-257`. How the 103 / 303 / 407 silicon differs (speed grade? package?) is **[U]**. Pick the board id that matches your part number; to find out, read the device ID / flash size with `oo -i` or the SYS `DEVICE_ID` register at `0x03000100` (`S/system.h:68`) [I].
+- For a custom board: copy a board dir, set `boards_dir` and `board` in `[setup]`; the board JSON declares frameworks, debug tools, upload protocols and the logic device [V] `README.txt:97-137`.
+
+## 2. Clock configuration
+
+| Clock | Value | Source |
+|---|---|---|
+| HSE crystal | 8 MHz (`HSECLK 8`) | `B/agrv2k_103/board.ve:3` [V] |
+| HSI (internal RC) | 10 MHz | `S/system.h:17-20`; `gen_vlog:1855` [V] |
+| OSC (internal oscillator) | 8 MHz | `gen_vlog:1863` [V] |
+| PLL / SYSCLK | 100 MHz on 103/test (200 on 303, 240 on 407) via PLL from HSE | `board.ve:1`; `board.c:109-137` [V] |
+| BUSCLK | not set → same as SYSCLK | `gen_vlog:1581-1585` [V] |
+| RTC clock | 32.768 kHz external LSE by default | `B/agrv2k_103/board.c:13-30` [V] |
+| USB | 60 MHz PLL output when `USB0` is enabled | `gen_vlog:1018-1021` [V] |
+| Ethernet | 25 MHz (MII) / 50 MHz (RMII) PLL output on `MAC0_CLK_OUT` (PIN_40) when MAC is used | `gen_vlog:1022-1025`, `board.ve:51` [V] |
+
+`board_init()` sequence: DMAC enable; optional embedded-logic load (`FCB`); set PLL freq and switch to PLL with `SYS_SwitchPLLClock(board_hse_source())`; `INT_Init`; enable global+external interrupts; configure LEDs/buttons; optional logger UART; `board_init_mac()` [V] `boards/agrv2k_103/board.c:90-169`. If the `.ve` selects `PLL_CLKIN PIN_OSC`, the internal oscillator is used as PLL input and calibrated from option bytes [V] `board.asf:1-5`; `gen_vlog:1879-1886`; `board.c:119-136`.
+
+## 3. Reference-board pin assignment (AGRV2KL100, LQFP-style numbering)
+
+[V] `B/agrv2k_103/board.ve` — unchanged lines in 303/407/test.
+
+| Function | `.ve` token | Package pin | Comment in file |
+|---|---|---|---|
+| Button 1 | `GPIO6_2` | PIN_23 | `IO_Button1` |
+| Button 2 | `GPIO6_4` | PIN_24 | `IO_Button2` (also the pin for `EXT_INT0`, commented out because `INT_Init()` stalls if the pin isn't weakly pulled up) |
+| Switch 1 | `GPIO6_5` | PIN_29 | "must be disabled if DAC0 is used" |
+| Switch 2 | `GPIO6_6` | PIN_30 | "must be disabled if DAC1 is used" |
+| LED1 | `GPIO4_1` | PIN_34 | `board.h:28` selects `GPIO4` bit 4 (= LED4) for `board_led_write` |
+| LED2 | `GPIO4_2` | PIN_33 | |
+| LED3 | `GPIO4_3` | PIN_32 | |
+| LED4 | `GPIO4_4` | PIN_31 | |
+| UART0 RXD / TXD (console, UART boot loader) | `UART0_UARTRXD` / `UART0_UARTTXD` | PIN_69 / PIN_68 | |
+| UART1 RXD / TXD | `UART1_UARTRXD` / `UART1_UARTTXD` | PIN_66 / PIN_67 | |
+| USB D+ / D− | (fixed, only `USB0_ID`) | PIN_71 / PIN_70 | `USB0_ID PIN_78` is the OTG ID pin |
+| CAN0 RX / TX | `CAN0_RX0` / `CAN0_TX0` | PIN_38 / PIN_39 | |
+| I²C0 SDA / SCL | `I2C0_SDA` / `I2C0_SCL` | PIN_36 / PIN_35 | |
+| SPI0 (QSPI) | `SPI0_SCK`, `_CSN`, `_SI_IO0`, `_SO_IO1`, `_WPN_IO2`, `_HOLDN_IO3` | PIN_98, 5, 2, 4, 3, 97 | external SPI0 pins |
+| GPTIMER1 CH0 / GPTIMER4 CH0 | | PIN_7 / PIN_15 | |
+| Ethernet RMII | `MAC0_RXD0/1`, `TXD0/1`, `TX_EN`, `CRS`, `RX_ER` | PIN_64, 63, 58, 57, 54, 43, 41 | |
+| Ethernet MDC/MDIO, clock out, PHY reset, PHY INTB | | PIN_45, 44, 40, 53 (`GPIO5_5`), 62 | optional MII pins listed commented out |
+| Fixed by the boot ROM (not in `.ve`) | NRST **PIN_14**, BOOT0 **PIN_94**, BOOT1 recommended weak pull-down | | `EX/uart_master/readme.md:5-9` [V] |
+
+A DFU/USB example calls its reference hardware "AG32 demo board" and drives its LED/button as `GPIO4_0 PIN_33`, `GPIO4_1 PIN_34`, `GPIO6_2 PIN_23` (`EX/dfu/dfu_usb.ve:5-11`), which does not match `board.ve` (LED on `GPIO4_1…4`) — one of them is not the same board revision [V conflict].
+
+On-board items **stated** by the SDK: 4 LEDs, 2 buttons + 2 switches, USB device/OTG connector (PIN_70/71/78), 2 UARTs, CAN, I²C, Ethernet PHY with RMII (PHY address 3, with a paged register set incl. RMSR/IWL: `board.c:50-87`; PHY part number [U]), 8 MHz crystal, 32.768 kHz RTC crystal. Debug header: **[U]** (the SDK documents the probes but not the connector pinout).
+
+## 4. Which package pins can go to the FPGA logic?
+
+Rule [V] `gen_vlog:34-119,699-735`: any pin in the device's *user assignable* set can be bound to a name in the `.ve` (a function pin, a GPIO bit, or a direct pin of your IP). Dedicated/NC/power pins are not in the set.
+
+**AGRV2KL100 assignable pins (94 + 3 pseudo-pins):**
+`PIN_1–5, 7, 15–18, 23–26, 29–48, 51–73, 76–93, 95–98` plus pseudo-pins `PIN_HSE`, `PIN_HSI`, `PIN_OSC`, `CLKLOCAL_RTC`.
+
+**Not assignable (power, ground, crystal, NRST, BOOT0, debug, NC):** `PIN_6, 8–14, 19–22, 27, 28, 49, 50, 74, 75, 94, 99, 100`. Known members: NRST = PIN_14, BOOT0 = PIN_94 (`uart_master/readme.md:7-8`). The role of the others is **[U]** (no package drawing in the SDK).
+
+Restrictions:
+- When `USB0` is enabled, **PIN_70 and PIN_71 must stay free** (DM/DP) — generator error otherwise (`gen_vlog:1188-1190`).
+- GPIO bits are shared with peripheral functions (e.g. `GPIO6_2` = `UART1_NUARTCTS`): a function and a GPIO on the same bit cannot both be used (`gen_vlog:415-563`). The `.ve` generator warns when the same function/GPIO is assigned to two pins (`:761-763`).
+- The HRAM_* pins exist only on the `…H` packages (`AGRV2KL100H`, `AGRV2KL64H`).
+- Other packages: `AGRV2KL64`, `AGRV2KL48`, `AGRV2KQ32` have different pin lists and different UART0/NRST/BOOT0 pins (L64: UART0 TX/RX PIN_42/43, NRST PIN_7, BOOT0 PIN_60; L48: 30/31, 7, 44; Q32: 20/21, 4, 30) [V] `EX/uart_master/readme.md:5-9`.
+- Which package is on the RTUtap board: **[U]**.
+
+## 5. Mapping RTUtap's RS-485 RX / TX / DE to pins
+
+Any assignable pin can carry them. Two routes:
+
+1. **Through the FPGA logic (`rtutap_core`)** — in the `.ve` give each a free name with a direction (placeholders `PIN_nn`):
+   ```text
+   rs485_rxd PIN_nn:INPUT
+   rs485_txd PIN_nn:OUTPUT
+   rs485_de  PIN_nn:OUTPUT
+   ```
+   The IP module then has ports `rs485_rxd`, `rs485_txd`, `rs485_de` [V] `EX/multi_uart/test_uart.ve:11-31`, `gen_vlog:718-719`. Optional: weak pull-up on RX in the `.asf`: `set_instance_assignment -name WEAK_PULLUP -to rs485_rxd true` [V] `EX/multi_uart/logic/test_uart.asf:15`. Registered IO timing: `@ FAST_INREG:ON:PIN_nn`, `@ FAST_OUTREG:ON:PIN_nn` [V] `RELEASE.txt:24-31`.
+2. **Through a hard UART** (CPU or DMA handles bytes): `UARTn_UARTRXD`, `UARTn_UARTTXD` and, for DE, `UARTn_NUARTRTS` driven manually or a free GPIO (table in [PERIPHERALS.md](PERIPHERALS.md) §2.1).
+
+The actual pins connected to the RS-485 transceiver on your PCB: **[U]** → fill from the schematic.
