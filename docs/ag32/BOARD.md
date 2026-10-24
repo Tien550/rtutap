@@ -17,6 +17,8 @@ Paths relative to `D:\TT\AgRV_pio`. `B` = `platforms/AgRV/boards`. **[V]** read 
 - All four report the **same** `device_id`; the pre-upload check compares `0X<device_id>:<flash KB>KB`, so only flash size (256 KB vs 1 MB) separates 407 from 103/303 at upload time [V] `builder/common.py:283-286`, `etc/agrv2k.cfg:240-257`. How the 103 / 303 / 407 silicon differs (speed grade? package?) is **[U]**. Pick the board id that matches your part number; to find out, read the device ID / flash size with `oo -i` or the SYS `DEVICE_ID` register at `0x03000100` (`S/system.h:68`) [I].
 - For a custom board: copy a board dir, set `boards_dir` and `board` in `[setup]`; the board JSON declares frameworks, debug tools, upload protocols and the logic device [V] `README.txt:97-137`.
 
+**Decision (2026-10-24):** the board is labelled **AG32VF103**; we keep board id `agrv2k_103` and SYSCLK 100 MHz. Chip read over SWD: `DEVICE_ID 0x40200001`, 256 KB flash (BUILD_FLOW §8.5). The chip marking is still to be confirmed by the user.
+
 ## 2. Clock configuration
 
 | Clock | Value | Source |

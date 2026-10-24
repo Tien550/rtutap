@@ -211,6 +211,8 @@ pio run -e release -t batch_upload
 
 For a **custom-Verilog** project: `pio run -t prelogic`, then compile the generated project in Supra (Quartus or native), then `pio run -t logic` to program `logic_dir/<design>.bin`. The README states the order (`README.txt:50-55`).
 
+> The verified procedure is packaged as the project skill `.claude/skills/ag32-build-flash/` (scripts `build_flash.ps1`, `reset_run_uart.ps1`); use it instead of retyping these commands.
+
 ## 8. Trial build record (2026-10-24) — `platform/ag32/trial/ag32_probe`
 
 Project: `D:\TT\Project_AGM\RS485\trial\ag32_probe` (outside the SDK). FPGA IP `probe_ip` = APB register block behind the reference `ahb2apb.v`: `0x60000000 VERSION` (RO, `0x00010000`), `+4 COUNTER` (RO, +1 per `bus_clock`), `+8 SCRATCH` (RW). CPU prints DEVICE_ID, SYSCLK, VERSION, scratch read-back and counter deltas over UART0 (`logger_if = UART0`, 115200). Board id `agrv2k_103` (100 MHz) **as a trial value — real variant not yet confirmed**.

@@ -1,0 +1,49 @@
+# Build (and optionally flash) an AG32 PlatformIO project with the native Yosys+Supra flow.
+# Output of every step goes to <Project>\build_logs\<step>.log; only a short summary is printed.
+#   -Logic : rebuild the FPGA logic (prelogic -> Yosys -> Supra P&R). Needs logic_dir in platformio.ini.
+#   -Flash : write logic (pio -t logic, only if -Logic or logic\<design>.bin exists) and firmware (pio -t upload). WRITES THE BOARD.
+param(
+  [string]$Project = 'platform\ag32\trial\ag32_probe',
+  [string]$Env     = 'debug',
+  [switch]$Logic,
+  [switch]$Flash
+)
+$ErrorActionPreference = 'Stop'
+$root   = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
+$proj   = (Resolve-Path (Join-Path $root $Project)).Path
+$pio    = Join-Path $env:USERPROFILE '.platformio\penv\Scripts\pio.exe'
+$bin    = Join-Path $env:USERPROFILE '.platformio\packages\tool-agrv_logic\bin'
+$logdir = Join-Path $proj 'build_logs'; New-Item -ItemType Directory -Force $logdir | Out-Null
+
+function Step([string]$name, [string]$cmdline, [string]$cwd) {
+  $log = Join-Path $logdir "$name.log"
+  Push-Location $cwd
+  cmd /c "$cmdline > `"$log`" 2>&1"; $rc = $LASTEXITCODE
+  Pop-Location
+  $txt = Get-Content $log -ErrorAction SilentlyContinue
+  $benign = 'implicitly declared|limited support for tri-state|already exist in logic|Wire [^ ]+.(slave_ahb_|ext_dma_|local_int)|0 (fatals|errors|warnings)'
+  $clean = @(foreach ($ln in $txt) { if (($ln -notmatch $benign) -and ($ln -notmatch '^\s*Total \d+ fatals')) { $ln } })
+  $err  = @($clean | Select-String -Pattern '(?i)error|fatal|FAILED|cannot be|unable to' | Select-Object -First 8)
+  $warn = @($clean | Select-String -Pattern '(?i)warn' | Select-Object -First 5)
+  $info = @($clean | Select-String -Pattern 'wrote \d+ bytes|verified \d+ bytes|Fmax: .*pll_inst|\[SUCCESS\]|RAM: |Flash: |^\s+\d+\s+(cycloneive_lcell_comb|dffeas)|agrv wrote' | Select-Object -First 8)
+  "[{0}] exit={1}  log={2}" -f $name, $rc, $log
+  $info | ForEach-Object { "   " + $_.Line.Trim() }
+  $warn | ForEach-Object { "   WARN: " + $_.Line.Trim() }
+  $err  | ForEach-Object { "   ERR : " + $_.Line.Trim() }
+  if ($rc -ne 0) { throw "step '$name' failed (exit $rc) - see $log" }
+}
+
+if ($Logic) {
+  Step 'prelogic'   "`"$pio`" run -e $Env -t prelogic" $proj
+  $ld = Join-Path $proj 'logic'
+  Step 'yosys'      "`"$bin\af_map.bat`" -TQd -v 1 -L map.log -c af_map.tcl" $ld
+  Step 'supra_pnr'  "`"$bin\af_run.bat`" --mode NATIVE" $ld
+}
+Step 'firmware' "`"$pio`" run -e $Env" $proj
+if ($Flash) {
+  if ($Logic -or (Get-ChildItem (Join-Path $proj 'logic') -Filter *.bin -ErrorAction SilentlyContinue)) {
+    Step 'flash_logic' "`"$pio`" run -e $Env -t logic" $proj
+  }
+  Step 'flash_firmware' "`"$pio`" run -e $Env -t upload" $proj
+  "NOTE: pio leaves the CPU halted. Run reset_run_uart.ps1 to start it and read the UART."
+}
