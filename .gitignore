@@ -69,3 +69,6 @@ platform/ag32/trial/ag32_uart_synth/logic/uart_tx.v
 # generated top-level files of the synth trial (sources: uart_synth.ve, logic/uart_synth_ip.v, logic/ahb2apb.v)
 platform/ag32/trial/ag32_uart_synth/logic/uart_synth.*
 !platform/ag32/trial/ag32_uart_synth/logic/uart_synth_ip.v
+# generated files of the BRAM trial (sources: bram_probe.ve, bram_probe_ip.v.tpl, gen_ip.ps1, run_bram.ps1, logic/ahb2apb.v)
+platform/ag32/trial/ag32_bram_probe/logic/bram_probe.*
+platform/ag32/trial/ag32_bram_probe/logic/bram_probe_ip.v

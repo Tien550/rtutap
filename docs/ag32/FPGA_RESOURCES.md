@@ -2,7 +2,7 @@
 
 Paths relative to `D:\TT\AgRV_pio`. `L` = `packages/tool-agrv_logic`, `EX` = `platforms/AgRV/examples`. **[V]** read in source, **[I]** inferred, **[U]** unknown.
 
-## 1. Headline answer — real LUT / FF / RAM budget: **NOT STATED IN THE SDK [U]**
+## 1. Headline answer — real LUT / FF / RAM budget: not stated in the SDK, **measured in Phase 1 → §1a**
 
 No file in the SDK gives the LUT, flip-flop, block-RAM, multiplier or PLL **count** for AGRV2K parts. The architecture database is inside `L/etc/arch/*.ar` and the binaries (`af.exe`), which I did not decode. What the SDK does show:
 
@@ -15,7 +15,7 @@ No file in the SDK gives the LUT, flip-flop, block-RAM, multiplier or PLL **coun
 | Bitstream size | 100 KB uncompressed, < 48 KB compressed | [V] `EX/ahb_slave/platformio.ini:95-96` |
 | RAM primitive | **M9K** (9 Kbit): true-dual-port up to 18-bit width, simple-dual-port up to 36-bit, 9-bit bytes, address 13 bits | [V] `L/map/share/agm/common/brams_m9k.txt:1-45`, `EX/ahb_slave/logic/ahb_slave.v:281` |
 | Example RAM use | 4 KB dual-port RAM = M9K; HyperRAM FIFOs "1 block RAM" each | [V] `ahb_slave.v:46,236-282`; `EX/HyperRAM/hram_test/logic/ahb2hbus.v:52,58` |
-| M9K **count** | [U] | |
+| M9K **count** | **4** for AGRV2KL100, measured → §1a | [V] Supra packing report |
 | Multiplier blocks | primitives `alta_mult`, `alta_multm` exist in the tool; count [U] | [V] `af_map.tcl:103` |
 | Other hard blocks in the tool's IP list | `alta_pll*`, `alta_osc`, `alta_boot`, `alta_ufm*` (user flash), `alta_i2c`, `alta_spi`, `alta_irda`, `alta_saradc`, `alta_adc`, `alta_dac`, `alta_cmp`, `alta_mcu` | [V] `af_map.tcl:103`, `af_ip.tcl:3-4` (generic list, not AGRV2K-specific) |
 | Package options | AGRV2KL100, L100H, L64, L64H, L48, Q32 (the "H" = with HyperRAM pins) | [V] `P/etc/gen_vlog:35-394` |
@@ -24,7 +24,40 @@ No file in the SDK gives the LUT, flip-flop, block-RAM, multiplier or PLL **coun
 
 **How to get the real number [action]:** (a) run a trial compile of `rtutap_core` and read the utilisation from Supra's report under `.pio/logic/…/alta_db` (`fmax.rpt`, `setup_summary.rpt.gz`, packing stats); (b) ask Alta Gate / AGM for the AGRV2K datasheet; (c) read the Supra GUI device info. None of these was done here.
 
-**Planning budget for RTUtap [I]:** assume ≈ 2K LUT4 total, minus the CPU-bridge glue. The multi_uart reference shows a full 10-channel UART bank fits in ≈ 1.8K LUTs, so a single RS-485 RTU core + register file + FIFOs should be a small fraction (hundreds of LUTs). Treat this as a working assumption until measured.
+**Planning budget for RTUtap (superseded by §1a, device total 2112 LUT4):** assumed ≈ 2K LUT4 total, minus the CPU-bridge glue. The multi_uart reference shows a full 10-channel UART bank fits in ≈ 1.8K LUTs, so a single RS-485 RTU core + register file + FIFOs should be a small fraction (hundreds of LUTs). Treat this as a working assumption until measured.
+
+## 1a. Measured device capacity and block RAM (Phase 1, native flow, 2026-10-24) [V]
+
+Source: Supra "Packing Statistics" of a real build for the project's device `AGRV2KL100` (build logs of `platform/ag32/trial/ag32_uart_synth` and `ag32_bram_probe`, `build_logs/supra_pnr.log`). The chip marking on the real board is still to be confirmed by the user.
+
+| Resource | Total | Note |
+|---|---|---|
+| Logic cells ("Total Logics") | 2112 | LUT4 and FF are counted separately below; one LUT and one FF can share a cell |
+| LUT4 | 2112 | |
+| Registers | 2112 | |
+| Block RAM | **4** | M9K, 9 Kbit each (9216 bit) |
+| PLL | 1 | used by the platform clocking |
+| Pins | 128 | |
+| Logic clusters (tiles) | 132 | |
+
+**M9K shapes** (`L/map/share/agm/common/brams_m9k.txt`, 13 address bits, byte = 9): true dual port widths 1, 2, 4, 9, 18; simple dual port (one read port + one write port) also 36.
+
+Aspect ratios (depth × width): 8192×1, 4096×2, 2048×4, 1024×9, 512×18, and 256×36 (simple dual port only).
+
+**Allocation measured by inferring `reg [W-1:0] mem [0:D-1]` with registered read (simple dual port):**
+
+| Memory | Block RAMs used |
+|---|---|
+| 256×36 | 1 |
+| 512×18, 1024×9 (8-bit data), 2048×4, 8192×1 | 1 each |
+| 256×8 (TX FIFO, 2048 bit) | 1 |
+| 512×36 | 2 |
+| 256×64 | **2** (a 64-bit word needs two 36-bit-wide blocks, whatever the depth up to 256) |
+| 512×64 | **4** (the whole device) |
+| 16×64 (tiny) | **2** — small memories are not pushed into LUT/FF by the flow; a block is the smallest unit |
+| 256×36 + 256×8 | 2 (the two memories are not merged into one block) |
+
+Rule of thumb: blocks = ⌈width / 36⌉ × ⌈depth / 256⌉ at the widest aspect, or fewer with a narrower aspect for narrow words. Tools: `platform/ag32/trial/ag32_bram_probe/run_bram.ps1` (build only).
 
 ## 2. Clocks and PLL available to user logic
 

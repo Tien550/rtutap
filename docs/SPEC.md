@@ -174,6 +174,24 @@ baud ∈ {1200, 9600, 19200, 38400, 115200}, unless noted.
    registers, like STM32 USART DEAT/DEDT (default: lead 0, tail ≤ 1 bit time per the auto_de requirement).
 5. event_fifo, regs, rtutap_core + integration test + Yosys report.
    TODO: read-only CLK_HZ register so firmware computes BAUD_CFG (`baud_inc`) without hardcoding the clock.
+   TODO: BRAM budget plan (device: 4 M9K blocks, shapes and measured allocation in docs/ag32/FPGA_RESOURCES.md §1a).
+   The FPGA event FIFO only has to cover the CPU read latency, so it stays small; the large buffer for USB stalls lives
+   in CPU RAM (128 KB SRAM; an 8-byte event ring of 32 KB = 4096 events). Justification at 115200 baud (the highest
+   supported rate):
+   - peak event rate = one BYTE event per character; the shortest character (8N1, 10 bits) is 86.8 µs → at most
+     11.5k events/s, plus one extra event (SOF) at each frame start. The worst-case frame (256 bytes) is 258 events in
+     22 ms. Frames of 4 bytes give only 6 events per 2.1 ms (t3.5 = 1750 µs above 19200 baud), i.e. 2.8k events/s.
+   - required FPGA depth = peak rate × worst-case CPU service latency: 1 ms → 12 events, 5 ms → 58 events. A depth of
+     128 events covers 11 ms, 256 events 22 ms (one whole 256-byte frame); firmware drains from an interrupt, so the
+     expected latency is tens of µs.
+   - CPU RAM ring: 4096 events = 0.36 s of continuous worst-case traffic, i.e. a host-side stall of up to 0.36 s is
+     absorbed without loss; the host link needs 92 kB/s at that rate (USB FS CDC is fine; a 115200-baud UART
+     fallback is NOT, it would need about 1 Mbaud: decide in Phase 7).
+   - BRAM split (measured): TX FIFO 256×8 = **1 block** (one maximum Modbus frame). Event FIFO option B (recommended):
+     256×64 = **2 blocks**, 256 events, single-cycle push / pop. Option A (fallback if blocks are needed elsewhere): one
+     256×36 block holding 128 events as two 32-bit words (write takes 2 clocks per event, so a 2-entry staging register is
+     needed for back-to-back SOF + BYTE; reads are lo then hi, matching the register interface). Total 3 of 4 blocks
+     (option B) or 2 of 4 (option A); the Supra report decides at the Phase 5 yosys-report step.
 6. Host Python package + CLI + tests + end-to-end with sim dumps.
 7. AG32 platform: APB wrapper (start from platform/ag32/trial/ag32_probe),
    host link firmware (USB CDC or UART fallback), pin mapping for RX/TX/DE,
