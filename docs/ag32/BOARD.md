@@ -26,6 +26,7 @@ Paths relative to `D:\TT\AgRV_pio`. `B` = `platforms/AgRV/boards`. **[V]** read 
 | 1, 3–6, 8, 9, 23, 24, 36, 47, 48 | not in the assignable list: power / ground / crystal / NC (roles not documented in the SDK, **[U]**) | – |
 
 - **Logic device:** the pin numbers in the `.ve` are looked up in the device's table (`agrv2k_pins.h` `AGRV2KL48_PIN_n_ID`, `gen_vlog`): for these pins `board_logic.device` must be **`AGRV2KL48`** (the earlier trials used `AGRV2KL100` with the LQFP-100 reference pins; the probe printed on UART0 anyway because UART0 is a fixed-function pad pair, and no other pin was used). Whether the `AGRV2KL48` resource totals differ from the `AGRV2KL100` ones is recorded in FPGA_RESOURCES.md §1a (Phase 7a build).
+- **LEDs on PIN_26 and PIN_27 (user, 2026-10-26):** two board LEDs are wired to the header pins used for `rs485_txd` (PIN_26) and `rs485_de` (PIN_27), so they blink with the Phase 7a firmware. PIN_26 blinking is expected (the LOOPBACK frames toggle TXD). **PIN_27 (DE) must stay constant** in every mode of the Phase 7a firmware: a blinking DE LED would contradict the proof/tests and must be investigated (LED polarity is **[U]**). The LED on DE is a free bench indicator for hw_test.md §1/§5.
 - **Second Type-C "USB1"** has 5.1 kΩ CC resistors: it is probably wired to PIN_32 / PIN_33 (native USB). **Phase 7 hypothesis, to be verified by enumeration** (the USB CDC test). The top Type-C is labelled POWER.
 
 ## 1. Board definitions in the SDK
