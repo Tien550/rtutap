@@ -33,8 +33,19 @@ function Step([string]$name, [string]$cmdline, [string]$cwd) {
   if ($rc -ne 0) { throw "step '$name' failed (exit $rc) - see $log" }
 }
 
+# Guard 2 text check (self-tested by scripts\test_flash_guard.ps1): the `pio -t logic` log must contain the expected line and nothing option-byte / protection
+# related, no Warn/Error other than 'Adding extra erase range'. The ONLY exempt line is PlatformIO's own banner, matched in full after trimming (it contains the word "option").
+function Test-LogicFlashLog([string[]]$Lines) {
+  $banner = 'Verbose mode can be enabled via `-v, --verbose` option'
+  $ok  = $Lines | Select-String -SimpleMatch 'agrv wrote fpga configuration at 0x80027000'
+  $odd = @($Lines | Where-Object { $_.Trim() -cne $banner } | Where-Object {
+      ($_ -match '(?i)\b(option|options|protect|protection|complement|unlock)\b') -or
+      (($_ -match '^\s*(Warn|Error)\s*:') -and ($_ -notmatch 'Adding extra erase range')) })
+  [pscustomobject]@{ OkLine = $ok; Odd = $odd }
+}
+
 if ($Logic) {
-  Step 'prelogic'   "`"$pio`" run -e $Env -t prelogic" $proj
+  Step 'prelogic'  "`"$pio`" run -e $Env -t prelogic" $proj
   $ld = Join-Path $proj 'logic'
   Step 'yosys'      "`"$bin\af_map.bat`" -TQd -v 1 -L map.log -c af_map.tcl" $ld
   Step 'supra_pnr'  "`"$bin\af_run.bat`" --mode NATIVE" $ld
@@ -51,10 +62,8 @@ if ($Flash) {
   if ($Logic -or (Get-ChildItem (Join-Path $proj 'logic') -Filter *.bin -ErrorAction SilentlyContinue)) {
     Step 'flash_logic' "`"$pio`" run -e $Env -t logic" $proj
     # ---- Guard 2: the log must contain the expected line and no option-byte / protection related text, no other Warn/Error
-    $fl = Get-Content (Join-Path $logdir 'flash_logic.log')
-    $okLine = $fl | Select-String -SimpleMatch 'agrv wrote fpga configuration at 0x80027000'
-    $odd = @($fl | Where-Object { ($_ -match '(?i)\b(option|options|protect|protection|complement|unlock)\b') -or
-                                  (($_ -match '^\s*(Warn|Error)\s*:') -and ($_ -notmatch 'Adding extra erase range')) })
+    $g = Test-LogicFlashLog (Get-Content (Join-Path $logdir 'flash_logic.log'))
+    $okLine = $g.OkLine; $odd = @($g.Odd)
     if (-not $okLine -or $odd.Count -gt 0) {
       $odd | Select-Object -First 5 | ForEach-Object { "   UNEXPECTED: " + $_.Trim() }
       throw "STOP and ask the user: flash_logic log differs from the approved pattern (expected line present: $([bool]$okLine), unexpected lines: $($odd.Count)). Firmware was NOT flashed."
