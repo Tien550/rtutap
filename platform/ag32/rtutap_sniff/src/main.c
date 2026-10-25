@@ -181,6 +181,86 @@ static void baud_sweep(void) {
   con_line("BAUDSWEEP done");
 }
 
+
+// ---- DAP-Link COM bridge check (key 'D', Phase 7b step 1, docs/phase7b_plan.md): does the PC-side COM format (parity) reach UART0, and does the bridge keep a PC write
+// contiguous? UART0 runs 9600 8E1 during the check. Frames are separated by >= 30 ms of silence; every byte is timestamped (µs) when it is read from the RX FIFO.
+// A 1-byte frame 'P' makes the firmware send a 256-byte pattern twice (bus -> PC direction at 8E1), 'Q' ends the check; the table is printed at 115200 8N1 afterwards.
+#define DL_MAX_FRAMES 128u
+typedef struct { uint16_t n, pe, fe, be, oe, gap2, gap4, first_big; uint32_t maxgap; } dl_rec_t;
+static dl_rec_t dl_rec[DL_MAX_FRAMES];
+
+static void uart0_set_format(uint32_t baud, uint32_t lcr) {
+  UART_SetBaudRate(UART0, (UART_BaudRateTypeDef)baud);
+  UART0->LCR_H = lcr;
+}
+
+static void dlcheck(void) {
+  const uint32_t LCR_8E1 = UART_LCR_DATABITS_8 | UART_LCR_STOPBITS_1 | UART_LCR_PARITY_EVEN | UART_LCR_FIFO_16;
+  const uint32_t LCR_8N1 = UART_LCR_DATABITS_8 | UART_LCR_STOPBITS_1 | UART_LCR_PARITY_NONE | UART_LCR_FIFO_16;
+  unsigned nrec = 0;
+  con_line("DLCHECK start fmt=8E1 baud=9600");
+  con_flush();
+  UTIL_IdleMs(700);                                         // the PC re-opens the port at 9600
+  uart0_set_format(9600, LCR_8E1);
+  while (!UART_IsRxFifoEmpty(UART0)) (void)UART0->DR;
+  UART_ClearErrors(UART0);
+  uint32_t t_end = UTIL_GetUSec() + 60u * 1000000u;          // overall limit 60 s
+  int quit = 0;
+  while (!quit && (int32_t)(t_end - UTIL_GetUSec()) > 0) {
+    dl_rec_t r = {0};
+    uint32_t last = 0;
+    uint8_t first_byte = 0;
+    int got = 0;
+    for (;;) {                                               // one frame: until 30 ms of silence after the last byte
+      if (!UART_IsRxFifoEmpty(UART0)) {
+        uint32_t now = UTIL_GetUSec();
+        uint32_t d = UART0->DR;
+        if (d & UART_DR_PE) r.pe++;
+        if (d & UART_DR_FE) r.fe++;
+        if (d & UART_DR_BE) r.be++;
+        if (d & UART_DR_OE) r.oe++;
+        if (got) {
+          uint32_t gap = now - last;
+          if (gap > r.maxgap) r.maxgap = gap;
+          if (gap > 2000u) { r.gap2++; if (!r.first_big) r.first_big = r.n; }
+          if (gap > 4000u) r.gap4++;
+        } else first_byte = (uint8_t)d;
+        got = 1; last = now; r.n++;
+      } else if (got && (uint32_t)(UTIL_GetUSec() - last) > 30000u) break;
+      else if (!got && (int32_t)(t_end - UTIL_GetUSec()) <= 0) break;
+    }
+    if (!got) break;
+    if (r.n == 1 && first_byte == 'Q') { quit = 1; break; }
+    if (r.n == 1 && first_byte == 'P') {
+      for (unsigned rep = 0; rep < 2u; rep++) for (unsigned i = 0; i < 256u; i++) UART_SendCh(UART0, (unsigned char)i);
+      while (UART_IsTxBusy(UART0)) {}
+      continue;
+    }
+    if (nrec < DL_MAX_FRAMES) dl_rec[nrec++] = r;
+  }
+  UTIL_IdleMs(300);
+  uart0_set_format(115200, LCR_8N1);
+  UTIL_IdleMs(1500);                                         // the PC returns to 115200 8N1
+  for (unsigned i = 0; i < nrec; i++) {
+    char t[120];
+    unsigned n = 0;
+    const char *lab = "DL ";
+    while (*lab) t[n++] = *lab++;
+    uint32_t v[9] = { i, dl_rec[i].n, dl_rec[i].pe, dl_rec[i].fe, dl_rec[i].be, dl_rec[i].oe, dl_rec[i].maxgap, dl_rec[i].gap2, dl_rec[i].gap4 };
+    for (unsigned k = 0; k < 9; k++) {
+      char d[12]; unsigned nd = 0; uint32_t x = v[k];
+      do { d[nd++] = (char)('0' + x % 10u); x /= 10u; } while (x);
+      while (nd) t[n++] = d[--nd];
+      t[n++] = ' ';
+    }
+    t[n] = 0;
+    con_line(t);
+    con_flush();
+  }
+  con_line("DLCHECK done");
+  con_flush();
+}
+
 int main(void) {
   board_init();                                             // clocks, console UART0 at 115200 (LOGGER_UART)
   rt_fmt_init(&fmt, emit_cb, 0);
@@ -226,6 +306,7 @@ int main(void) {
     if (key_pending) {
       int k = key_pending; key_pending = 0;
       if (k == 'B' || k == 'b') baud_sweep();
+      else if (k == 'D') dlcheck();
     }
   }
 }
