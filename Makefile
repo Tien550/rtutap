@@ -3,7 +3,7 @@
 #
 #   make check            toolchain versions
 #   make lint             verilator --lint-only -Wall on every rtl/*.v (+ the self-test DUT) and the DE-pin proof (prove-de)
-#   make prove-de         Yosys SAT proof: the DE pin (tx_path and rtutap_core) is 0 for every internal state unless mode == ADAPTER and run = 1
+#   make prove-de         Yosys SAT proof: the DE pin is 0 and the TXD pin 1 for every internal state unless the effective mode is ADAPTER (tx_path, rtutap_core), and the mode_ctrl update rule
 #   make test             fast everyday set: test-rtl + test-host (RTL tests marked `full` or `mutation` are skipped)
 #   make mutate           mutation checks (RTL damaged on purpose, the tests must fail on every mutant), all modules
 #   make test-full        everything: fast set + volume runs + full matrix + make mutate (run at every phase gate)
@@ -33,7 +33,8 @@ endif
 PLANNED  := baud_gen uart_rx uart_tx crc16_modbus timestamp frame_detector auto_de tx_path event_fifo regs rtutap_core
 RTL_SRC  := $(wildcard rtl/*.v)
 RTL_MODS := $(patsubst rtl/%.v,%,$(RTL_SRC))
-LINT_SRC := $(RTL_SRC) $(wildcard tb/*/*.v)
+# tb/platform/platform_top.v needs the AG32 wrapper and the vendor bridge (platform/ag32/rtutap_sniff/logic): linted below with the warnings of the unmodified vendor ahb2apb.v and of the idle template ports of the wrapper waived
+LINT_SRC := $(RTL_SRC) $(filter-out tb/platform/platform_top.v,$(wildcard tb/*/*.v))
 
 export WAVES
 
@@ -62,7 +63,7 @@ lint:
 	  m=$$(basename $$f .v); echo "lint $$m"; \
 	  verilator --lint-only -Wall --timing -y rtl --top-module $$m $$f || fail=1; \
 	done; \
-	if [ $$fail = 0 ]; then echo "lint: OK ($(words $(LINT_SRC)) files)"; else echo "lint: FAILED"; exit 1; fi
+	echo "lint platform_top"; verilator --lint-only -Wall --timing -Wno-WIDTHEXPAND -Wno-CASEINCOMPLETE -Wno-TIMESCALEMOD -Wno-UNUSEDSIGNAL -Wno-UNDRIVEN -y rtl -y platform/ag32/rtutap_sniff/logic --top-module platform_top tb/platform/platform_top.v || fail=1; 	if [ $$fail = 0 ]; then echo "lint: OK ($(words $(LINT_SRC)) files + platform_top)"; else echo "lint: FAILED"; exit 1; fi
 	@$(MAKE) --no-print-directory prove-de
 
 # The pin gate of tx_path (scripts/prove_de.sh). `make test` also runs it (tb/tx_path/test_tx_path.py::test_prove_de); the mutants of the
@@ -70,6 +71,7 @@ lint:
 prove-de:
 	@bash scripts/prove_de.sh
 	@bash scripts/prove_de.sh core
+	@bash scripts/prove_de.sh mode
 
 test: test-rtl test-host
 

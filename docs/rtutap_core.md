@@ -17,6 +17,7 @@ Register map: [registers.md](registers.md) (normative). Plan and decisions: [pha
 | `CLK_HZ` (parameter) | Core clock in Hz (default 100 MHz); read back through the CLK_HZ register. |
 | `clk`, `rst` | Synchronous active-high reset of the whole core. |
 | `rs485_rxd`, `rs485_txd`, `rs485_de` | The transceiver pins. **`rs485_de` is `tx_path.de` with nothing in between** (the platform wrapper must not add logic). `/RE` of the transceiver stays enabled (SPEC §2). |
+| `mode_sw[1:0]`, `sw2_pin` | Phase 7b: the hardware mode switches `{PIN_22, PIN_21}` and the button SW2 (asynchronous inputs, pull-ups outside; `mode_ctrl` synchronizes and debounces them: docs/mode_ctrl.md). `MODE_PRE_BITS` (14) and `MODE_DEB_TICKS` (default for 20 ms from `CLK_HZ`: 123 at 100 MHz) |
 | `addr[3:0]`, `wdata`, `we`, `re`, `rdata`, `ready` | Register bus, protocol in registers.md (APB mapping: pready = ready, one wait state per read). |
 | `irq[1:0]` | Level interrupts: events available, fault (registers.md). |
 
@@ -24,7 +25,7 @@ Register map: [registers.md](registers.md) (normative). Plan and decisions: [pha
 
 - **`CTRL.run`**: `core_rst <= rst | ~run` (registered); everything except `regs` is in that reset, i.e. with `run = 0` the detector, `tx_path`, UART, timestamp and both FIFOs are held in reset: no events, the timestamp stays 0, a send command does nothing. `bus_idle`
   (hence any transmission) waits for t3.5 of silence after `run` rises, measured with the configuration written before (cold start, frame_detector.md).
-- **Mode seen by `tx_path`** is `mode_eff = run ? CTRL.mode : SNIFF` (combinational AND of register flops). The DE gate inside `tx_path` is `de_core & (mode_eff == ADAPTER)`. **`make prove-de`** proves `rs485_de == 0` for every internal state unless `CTRL.mode == ADAPTER` and `run == 1` (all modes with
+- **Mode seen by `tx_path`** is `mode_eff = run ? mode_applied : SNIFF` (combinational AND of flops; `mode_applied` comes from `mode_ctrl`: the hardware switches, or `CTRL.mode` at switch position 00). The DE gate inside `tx_path` is `de_core & (mode_eff == ADAPTER)`. **The TX pin is held high outside ADAPTER:** `rs485_txd = tx_txd | (mode_eff != ADAPTER)` (the LOOPBACK mux keeps using the raw `tx_txd`). **`make prove-de`** proves `rs485_de == 0` for every internal state unless `CTRL.mode == ADAPTER` and `run == 1` (all modes with
   `run = 0`/`1`, `mode 01` with `run = 0`); the mutants of this gate go through the proof too.
 - **LOOPBACK** (mode 10): the receiver input is `tx_path.txd` instead of `rs485_rxd`; the DE gate keeps the pin low.
 - **Event merge:** `frame_detector` > TX_DONE > TS_ROLLOVER by the grants (`tx.ev_grant = ~det_v`, `ts.ev_grant = ~det_v & ~tx_v`, docs/timestamp.md), so the three valids are mutually exclusive and the words are gated and ORed (no mux): one push per clock into `event_fifo`.

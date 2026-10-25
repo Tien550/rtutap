@@ -52,27 +52,28 @@ def main():
     w += frame(resp, t + 8 * 1146 + 20_000, own=True)
     w += frame(bad, t + 1_000_000, own=True, crc_ok=False)
     out = run(w)
-    exp0 = f'[12.345678] len=8 CRC=OK TX gap=- ' + ' ' + hx(req)
+    exp0 = f'[12.345678] len=8 CRC=OK TX  ' + hx(req)
     assert out[0] == exp0, (out[0], exp0)
     assert out[1] == '[12.354846] TX_DONE bytes=8 flags=none', out[1]
-    exp2 = f'[12.374846] len=7 CRC=OK TX gap=+{(20000 + 0) / 1000:.3f}ms  ' + hx(resp)
+    exp2 = f'[12.374846] len=7 CRC=OK TX rsp=+20.000ms  ' + hx(resp)
     assert out[2] == exp2, (out[2], exp2)
-    assert out[3].startswith('[13.345678] len=7 CRC=BAD TX gap=+'), out[3]
+    assert out[3].startswith('[13.345678] len=7 CRC=BAD TX  '), out[3]
     assert out[3].endswith('  ' + hx(bad)), out[3]
     assert out[4] == 'STATS events=%d frames=3 bad=1 tx_frames=3 tx_done=1 ovf=0 lost=0 errors=0 orphan=0' % len(w), out[4]
 
     # error flags, foreign (non-own) frame, mixed own, overflow-in-frame count mismatch, TX_DONE flags
     out = run(frame(b'\x01\x03\x02\x00\x05', 1000, crc_ok=False, eof_flags=0b0001010, bytes_flags=1))
-    assert out[0] == '[0.001000] len=5 CRC=BAD ERR=par,gap gap=-  01 03 02 00 05', out[0]
+    assert out[0] == '[0.001000] len=5 CRC=BAD ERR=par,gap  01 03 02 00 05', out[0]
+    assert out[1] == '[0.001000] WARN gap violation (silence between t1.5 and t3.5 inside a frame)', out[1]
     out = run(frame(b'\x01\x02', 5, eof_flags=0b0010001))
-    assert out[0] == '[0.000005] len=2 CRC=OK ERR=short gap=-  01 02', out[0]
+    assert out[0] == '[0.000005] len=2 CRC=OK ERR=short  01 02', out[0]
     out = run([ev(1, 0, 0, 10), ev(2, 0, 0x55, 10), ev(3, 0b1000000, 9, 50)])
-    assert out[0] == '[0.000010] len=9 got=1 CRC=BAD ERR=ovf gap=-  55', out[0]
+    assert out[0] == '[0.000010] len=9 got=1 CRC=BAD ERR=ovf  55', out[0]
     out = run([ev(6, 0b0101, 3, 7), ev(6, 0b1000, 0, 8), ev(4, 1, 4095, 99), ev(4, 0, 17, 100)])
     assert out[0] == '[0.000007] TX_DONE bytes=3 flags=collision,aborted', out[0]
     assert out[1] == '[0.000008] TX_DONE bytes=0 flags=backed_off', out[1]
-    assert out[2] == '[0.000099] OVERFLOW lost=4095 sat=1', out[2]
-    assert out[3] == '[0.000100] OVERFLOW lost=17 sat=0', out[3]
+    assert out[2] == '[0.000099] WARN OVERFLOW lost=4095 sat=1', out[2]
+    assert out[3] == '[0.000100] WARN OVERFLOW lost=17 sat=0', out[3]
     assert out[4].endswith('ovf=2 lost=4112 errors=0 orphan=0'), out[4]
 
     # stream errors: BYTE outside a frame, EOF without SOF, SOF inside an open frame, invalid type 0, reserved type 9 skipped
@@ -87,11 +88,49 @@ def main():
     # long frame: only the first 256 bytes are kept
     data = bytes(range(256)) + b'\x77\x88'
     out = run(frame(data, 0, crc_ok=True, eof_flags=0b100001, eof_count=258))
-    assert out[0].startswith('[0.000000] len=258 CRC=OK ERR=long gap=-  00 01 02') and out[0].endswith('FE FF ...'), out[0][-30:]
+    assert out[0].startswith('[0.000000] len=258 CRC=OK ERR=long  00 01 02') and out[0].endswith('FE FF ...'), out[0][-30:]
     # restart (run 0 -> 1): epoch, gap reference and open frame forgotten, counters kept
     out = run(frame(req, 100) + ['#'] + frame(req, 50))
-    assert 'gap=-' in out[1] and out[2].endswith('frames=2 bad=0 tx_frames=0 tx_done=0 ovf=0 lost=0 errors=0 orphan=0'), out
+    assert 'rsp=' not in out[1] and out[2].endswith('frames=2 bad=0 tx_frames=0 tx_done=0 ovf=0 lost=0 errors=0 orphan=0'), out
+    pairing()
     print('rtutap_fmt: all golden tests passed')
+
+
+def pairing():
+    """request / response pairing: rsp= only on a CRC-OK frame that answers a CRC-OK frame (same address, same function or function|0x80) within 1 s (200 ms if identical)"""
+    def fr(data, t0, crc=True):
+        d = bytes(data)
+        if crc:
+            d = d + crc16(d).to_bytes(2, 'little')
+        return frame(d, t0, crc_ok=crc), t0 + len(d) * 1146        # (events, EOF time)
+
+    def rsp_of(lines):
+        return [(' rsp=+' in l) and l.split(' rsp=+')[1].split('ms')[0] for l in lines if ' len=' in l]
+
+    req, e1 = fr([1, 3, 0, 0, 0, 2], 1000)
+    rsp, e2 = fr([1, 3, 4, 0, 1, 0, 2], e1 + 12_345)
+    assert rsp_of(run(req + rsp)) == [False, '12.345'], run(req + rsp)
+    exc, _ = fr([1, 0x83, 2], e1 + 3_000)
+    assert rsp_of(run(req + exc)) == [False, '3.000']                    # exception response: function | 0x80
+    other, _ = fr([2, 3, 4, 0, 1, 0, 2], e1 + 3_000)
+    assert rsp_of(run(req + other)) == [False, False]                    # other address
+    other_fc, _ = fr([1, 4, 4, 0, 1, 0, 2], e1 + 3_000)
+    assert rsp_of(run(req + other_fc)) == [False, False]                 # other function
+    late, _ = fr([1, 3, 4, 0, 1, 0, 2], e1 + 1_200_000)
+    assert rsp_of(run(req + late)) == [False, False]                     # after more than 1 s
+    retry, _ = fr([1, 3, 0, 0, 0, 2], e1 + 500_000)
+    assert rsp_of(run(req + retry)) == [False, False]                    # identical bytes after 500 ms: a retry, not a response
+    retry2, _ = fr([1, 3, 0, 0, 0, 2], e1 + 50_000)
+    assert rsp_of(run(req + retry2)) == [False, '50.000']                # identical within 200 ms: the echo answer of function 6 / 16
+    bad_req, eb = fr([1, 3, 0, 0, 0, 2], 1000, crc=False)
+    assert rsp_of(run(bad_req + rsp)) == [False, False]                  # a CRC-BAD frame is no request
+    badrsp = frame(bytes([1, 3, 4, 0, 1, 0, 2, 0xDE, 0xAD]), e1 + 5_000, crc_ok=False)
+    assert rsp_of(run(req + badrsp)) == [False, False]                   # a CRC-BAD frame is no response
+    req2, e3 = fr([1, 3, 0, 0, 0, 5], e2 + 40_000)
+    out = rsp_of(run(req + rsp + req2))
+    assert out == [False, '12.345', False], out                           # the response is not the request of the next frame
+    short = frame(bytes([1, 3]), 1000)
+    assert rsp_of(run(short + short)) == [False, False]                  # too short for a CRC-OK frame is not paired
 
 
 if __name__ == '__main__':

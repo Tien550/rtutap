@@ -4,7 +4,7 @@ Source: `rtl/regs.v` (instantiated by `rtl/rtutap_core.v`). Approved 2026-10-25 
 DROP_COUNT 16-bit saturating. Firmware (Phase 7) and the host tool use this file. Event words: [event_format.md](event_format.md). Process/plan: [phase5_plan.md](phase5_plan.md).
 
 CPU base address `MMIO_BASE = 0x60000000` (AG32 AHB window); registers are 32-bit, word-aligned, always accessed as 32-bit words. The core decodes `addr[5:2]`
-(16 registers, 64 bytes); higher address bits alias onto the same registers and must not be relied on. Reserved bits read 0 and must be written 0.
+(16 registers, 64 bytes) while `paddr[6] = 0`; **`paddr[6] = 1` is the platform window of the AG32 wrapper (below)**, the core never sees those accesses; higher bits alias and must not be relied on. Reserved bits read 0 and must be written 0.
 Reset values are those given by `rst`; **all-zero is the safe state** (core held in reset, mode SNIFF, DE off) — an FPGA that powers up with every register 0 and no reset pulse behaves like a reset core,
 except that DE_TIMING then holds lead 0 (firmware writes DE_TIMING anyway).
 
@@ -12,12 +12,12 @@ except that DE_TIMING then holds lead 0 (firmware writes DE_TIMING anyway).
 |---|---|---|---|---|
 | 0x00 | VERSION | RO | `[31:16]` map version = 0x0001, `[15:0]` core version = 0x0001 | const |
 | 0x04 | CLK_HZ | RO | the core clock in Hz (parameter `CLK_HZ`, 100 000 000 on the AG32); firmware computes `baud_inc = round(16·baud·2^32 / CLK_HZ)` | const |
-| 0x08 | CTRL | RW | `[0] run`: 0 = everything except this register block is held in reset (and the DE gate is closed), 1 = running. `[2:1] mode`: 00 SNIFF, 01 ADAPTER, 10 LOOPBACK, 11 reserved = SNIFF. `[3] echo_off`: 1 switches the echo check off (boards with /RE tied to DE). `[4] irq_ev_en`, `[5] irq_flt_en` | 0 |
+| 0x08 | CTRL | RW | `[0] run`: 0 = everything except this register block is held in reset (and the DE gate is closed), 1 = running. `[2:1] mode`: 00 SNIFF, 01 ADAPTER, 10 LOOPBACK, 11 reserved = SNIFF. **Since Phase 7b the mode written here only counts while the hardware mode switches PIN_22:PIN_21 are at `00` (software control); at any other switch position it is ignored (read-back unchanged)** — docs/mode_ctrl.md. `[3] echo_off`: 1 switches the echo check off (boards with /RE tied to DE). `[4] irq_ev_en`, `[5] irq_flt_en` | 0 |
 | 0x0C | BAUD_CFG | WO | `[31:0] baud_inc` (reads 0; firmware keeps a shadow copy) | 0 |
 | 0x10 | LINE_CFG | RW | `[1:0]` parity: 0 none, 1 even, 2 odd, 3 = none; `[2]` two stop bits | 0 |
 | 0x14 | TIMING | WO | `[15:0] T15` µs, `[31:16] T35` µs; 0 = automatic, independent per threshold (reads 0). **Range 1 … 65535 µs** (a longer silence cannot be programmed: at 1200 baud the automatic t3.5 is 32 ms, so an override can reach about 2 × it; no use case needs more) | 0 |
 | 0x18 | DE_TIMING | WO | `[7:0] lead`, `[15:8] tail`, in 1/16 bit (docs/auto_de.md) (reads 0) | lead 1, tail 0 |
-| 0x1C | STATUS | RO, `[1]` W1C | `[0] ev_nonempty` (events in the FIFO), `[1] ev_overflow` (sticky: an event was dropped; **write 1 to clear**), `[2] line_low_long` (live; the line has been low ≥ t3.5: check A/B polarity / bias), `[3] bus_idle` (docs/frame_detector.md), `[6:4] tx_state` (0 idle, 1 waiting for the bus, 2 lead, 3 sending, 4 tail, 5/6 reporting), `[7] tx_overflow`, `[8] tx_wr_rejected`, `[9] tx_mode_rejected` (TX status, cleared by TX_CTRL.flush / the end of the frame), `[10]` 0, `[19:11] tx_fifo_count` (0 … 256), `[20] run` (mirror of CTRL.run), `[31:21]` 0 | 0 |
+| 0x1C | STATUS | RO, `[1]` W1C | `[0] ev_nonempty` (events in the FIFO), `[1] ev_overflow` (sticky: an event was dropped; **write 1 to clear**), `[2] line_low_long` (live; the line has been low ≥ t3.5: check A/B polarity / bias), `[3] bus_idle` (docs/frame_detector.md), `[6:4] tx_state` (0 idle, 1 waiting for the bus, 2 lead, 3 sending, 4 tail, 5/6 reporting), `[7] tx_overflow`, `[8] tx_wr_rejected`, `[9] tx_mode_rejected` (TX status, cleared by TX_CTRL.flush / the end of the frame), `[10]` 0, `[19:11] tx_fifo_count` (0 … 256), `[20] run` (mirror of CTRL.run), **Phase 7b:** `[22:21]` debounced hardware mode switch `{PIN_22, PIN_21}` (reset value 11), `[24:23]` applied mode (00 SNIFF, 01 ADAPTER, 10 LOOPBACK; the mode tx_path and the pins use when `run = 1`), `[25]` mode_pending (the applied mode differs from the wanted one, or a switch debounce is running), `[26]` button SW2 pressed (PIN_29 low, synchronized), `[31:27]` 0 | 0 |
 | 0x20 | EVENT_LO | RO | `[31:0]` of the head event; no side effect. Reads 0 when the FIFO is empty | 0 |
 | 0x24 | EVENT_HI | RO | `[63:32]` of the head event; **the read removes the event from the FIFO**. Empty FIFO: reads 0 (type 0 = invalid) and removes nothing | 0 |
 | 0x28 | – | reserved | reads 0 (EVENT_COUNT was cut for LUT budget, 2026-10-25; use `STATUS.ev_nonempty`) | 0 |
@@ -144,3 +144,13 @@ SNIFF, LOOPBACK, the reserved mode and `run = 0` keep the pin at 0; `run = 0` al
 | `ev_overflow_not_reset` | reset_clears_everything |
 | `ts_hi_not_reset` | reset_clears_everything |
 | `baud_not_reset` | reset_clears_everything |
+
+## Platform window (AG32 wrapper `rtutap_platform_ip.v`, Phase 7b; not part of `rtutap_core`)
+
+Accesses with address bit 6 set (`0x60000040 … 0x6000007F`, every word is the same register) go to the wrapper, not to the core.
+
+| Off | Name | Access | Bits | Reset |
+|---|---|---|---|---|
+| 0x40 | LED | WO | `[3:0]` pin levels of `led3 … led0` = PIN_28 … PIN_25 (1 = pin high; the LED polarity is a board property, BOARD.md); a read returns undefined data and must not be used | 0 |
+
+SW2 (PIN_29) is read through `STATUS[26]`.

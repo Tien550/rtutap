@@ -5,8 +5,19 @@ HSECLK 8
 UART0_UARTRXD PIN_31
 UART0_UARTTXD PIN_30
 
-# RS-485 side of rtutap_core (LQFP-48 pin numbers, header labels). TX / DE drive nothing but a logic analyzer in this phase (no transceiver fitted).
-# Pins 38 / 39 (JTDI / JTDO) are deliberately not used.
-rs485_rxd PIN_25:INPUT
-rs485_txd PIN_26:OUTPUT
-rs485_de  PIN_27:OUTPUT
+# RS-485 side of rtutap_core (LQFP-48 pin numbers = header labels). Pins 16..18 have no on-board loads (owner, multimeter, 2026-10-26); PIN_25..28 carry the board LEDs
+# and PIN_29 the button SW2, so the Phase 7a assignment 25/26/27 is gone. Pins 38 / 39 (JTDI / JTDO) are deliberately not used.
+rs485_rxd PIN_16:INPUT
+rs485_txd PIN_17:OUTPUT
+rs485_de  PIN_18:OUTPUT
+
+# Board LEDs (polarity and order: Phase 7b step 2 finds out). Driven from a write-only wrapper register (docs/registers.md, platform window).
+led0 PIN_25:OUTPUT
+led1 PIN_26:OUTPUT
+led2 PIN_27:OUTPUT
+led3 PIN_28:OUTPUT
+
+# Hardware mode switches (read as {PIN_22, PIN_21}, open = 1 = pull-up; 11 SNIFF, 01 ADAPTER, 10 LOOPBACK, 00 software control) and the button SW2 (input only, pull-up).
+mode0 PIN_21:INPUT
+mode1 PIN_22:INPUT
+sw2   PIN_29:INPUT

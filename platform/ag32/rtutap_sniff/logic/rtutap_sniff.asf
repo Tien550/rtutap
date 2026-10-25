@@ -13,3 +13,7 @@ if { [info exists USB0_MODE] } {
 
 # RS-485 RX idles high even when nothing is connected to the pin (Phase 7a: RX is unconnected for now)
 set_instance_assignment -name WEAK_PULLUP -to rs485_rxd* true
+# mode switches and SW2: internal pull-ups (open = 1 = SNIFF). External pull-ups + a small RC filter belong on the PCB (docs/ag32/BOARD.md).
+set_instance_assignment -name WEAK_PULLUP -to mode0* true
+set_instance_assignment -name WEAK_PULLUP -to mode1* true
+set_instance_assignment -name WEAK_PULLUP -to sw2* true

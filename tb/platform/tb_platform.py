@@ -1,8 +1,10 @@
 """cocotb tests of the AG32 platform wrapper (rtutap_platform_ip: reference ahb2apb bridge + rtutap_core + reset synchronizer + pins; docs/phase7a_plan.md).
 An AHB master model plays the CPU (everything the firmware does goes through 32-bit AHB accesses at 0x60000000 + 4 * register); the pins are checked
-independently: rs485_txd is decoded as an 8E1 UART, rs485_de must stay 0 in every clock of every test (the firmware never selects ADAPTER in Phase 7a).
+independently: rs485_txd must idle high (the loop is internal), rs485_de must stay 0 in every clock of every test (the firmware never selects ADAPTER in Phase 7a).
 Event words are decoded with the reference decoder (common/evdecode.py).
 """
+
+import os
 
 import cocotb
 from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge
@@ -79,10 +81,12 @@ async def start(dut):
     cpu = Cpu(dut)
     cpu.idle()
     dut.rs485_rxd.value = 1
+    dut.mode_sw.value = 0                     # switch position 00 = software control (CTRL.mode); the pins have their own test
+    dut.sw2.value = 1
     dut.resetn.value = 0
     await ClockCycles(dut.clk, 6)
     dut.resetn.value = 1
-    await ClockCycles(dut.clk, 6)
+    await ClockCycles(dut.clk, 6 if os.environ.get("REAL") == "1" else 80)      # the test build debounces 3 ticks of 15 clocks
     txd = []
     cocotb.start_soon(pin_watchdog(dut))
     cocotb.start_soon(txd_decoder(dut, txd))
@@ -93,6 +97,7 @@ async def pin_watchdog(dut):
     while True:
         await RisingEdge(dut.clk)
         assert int(dut.rs485_de.value) == 0, "rs485_de went high (the Phase 7a firmware never selects ADAPTER)"
+        assert int(dut.rs485_txd.value) == 1, "rs485_txd left its idle level (the platform tests never select ADAPTER)"
         assert int(dut.slave_hready.value) == 1, "slave_ahb_hready must be driven 1 (P&R rejects a constant 0)"
         assert int(dut.local_int.value) & 0xC == 0, "local_int[3:2] must stay 0"
 
@@ -211,7 +216,7 @@ async def loopback_request_response(dut):
     assert all(f.own for f in frames), "loopback frames must carry own_tx on every character"
     done = events_of(items, 6)
     assert [d.aux for d in done] == [8, 7, 7] and all(d.flags == 0 for d in done)
-    assert bytes(txd) == append_crc(req) + append_crc(resp) + bad, "rs485_txd carries other bytes than the register writes"
+    assert txd == [], "the TXD pin must idle high in LOOPBACK (the frames stay inside: the own_tx events above carry the bytes)"
     assert 1900 <= frames[1].sof.ts - frames[0].eof.ts <= 5000, "request -> response gap"
     assert await cpu.read(DROP_COUNT) == 0
 
@@ -247,3 +252,74 @@ async def sniff_rx_pin_irq_and_line_low(dut):
     assert len(frames) == 1 and frames[0].data == b"\x00" and frames[0].byte_flags[0] & 0x06 == 0x06, frames
     await idle_us(dut, 5000)                                    # RX idle: no spurious frame
     assert (await cpu.read(STATUS)) & 1 == 0
+
+
+@cocotb.test()
+async def led_register_platform_window(dut):
+    """platform window (address bit 6): write-only LED register 0x60000040, [3:0] -> led pins; the core never sees those accesses; reset value 0"""
+    cpu, _ = await start(dut)
+    assert int(dut.led.value) == 0, "LED pins must be low after reset"
+    for v in (0x1, 0x2, 0x4, 0x8, 0x5, 0xA, 0xF, 0x0):
+        await cpu.write(16, v)                                  # 0x40
+        assert int(dut.led.value) == v, (v, int(dut.led.value))
+    await cpu.write(16, 0xFFFFFFF6)                             # only bits [3:0] count
+    assert int(dut.led.value) == 0x6
+    # the aliases of core registers in the platform window must not reach the core: CTRL (index 2 + 16), BAUD_CFG, TX_FIFO, TX_CTRL
+    await cpu.write(18, 0xFFFFFFFF)
+    assert await cpu.read(CTRL) == 0, "a write in the platform window reached CTRL"
+    await cpu.write(CTRL, ctrl(run=1, mode=MODE_LOOPBACK))
+    await cpu.write(16 + 12, 0x55)                              # TX_FIFO alias
+    await cpu.write(16 + 13, TX_SEND)                           # TX_CTRL alias
+    await idle_us(dut, 500)
+    assert (await cpu.read(STATUS)) >> 11 & 0x1FF == 0, "a platform-window write reached the TX FIFO"
+    assert int(dut.led.value) == 0x1, "the whole platform window is the LED register: the last write (TX_SEND alias = 1) sets it"
+    # a core register write must not touch the LEDs
+    await cpu.write(16, 0x9)
+    await cpu.write(LINE_CFG, 1)
+    assert int(dut.led.value) == 0x9, "a core write changed the LEDs"
+    # an asynchronous reset clears the LEDs
+    dut.resetn.value = 0
+    await ClockCycles(dut.clk, 4)
+    dut.resetn.value = 1
+    await ClockCycles(dut.clk, 6)
+    assert int(dut.led.value) == 0
+
+
+def st_fields(st):
+    return dict(sw_db=(st >> 21) & 3, applied=(st >> 23) & 3, pending=(st >> 25) & 1, btn=(st >> 26) & 1)
+
+
+@cocotb.test()
+async def mode_switch_pins_and_button(dut):
+    """PIN_21 / PIN_22 reach mode_ctrl ({PIN_22, PIN_21}: 11 SNIFF, 01 ADAPTER, 10 LOOPBACK, 00 software) and SW2 reaches STATUS[26]; the TX / DE pins stay idle (no send in ADAPTER)"""
+    if os.environ.get("REAL") == "1":
+        return
+    cpu, txd = await start(dut)
+    await cpu.write(CTRL, ctrl(run=1, mode=MODE_LOOPBACK))
+    await ClockCycles(dut.clk, 120)
+    assert st_fields(await cpu.read(STATUS)) == dict(sw_db=0, applied=2, pending=0, btn=0)
+    for pins, want in ((0b11, 0), (0b10, 2), (0b01, 1), (0b00, 2), (0b01, 1), (0b10, 2), (0b11, 0)):
+        dut.mode_sw.value = pins
+        await ClockCycles(dut.clk, 120)
+        f = st_fields(await cpu.read(STATUS))
+        assert f == dict(sw_db=pins, applied=want, pending=0, btn=0), f"pins {pins:02b}: {f}"
+    dut.sw2.value = 0
+    await ClockCycles(dut.clk, 8)
+    assert st_fields(await cpu.read(STATUS))["btn"] == 1
+    dut.sw2.value = 1
+    await ClockCycles(dut.clk, 8)
+    assert st_fields(await cpu.read(STATUS))["btn"] == 0
+    assert int(dut.rs485_txd.value) == 1 and txd == []
+
+
+@cocotb.test()
+async def real_debounce_default(dut):
+    """REAL=1 only (the wrapper's own DEBOUNCE_CLKS = 20 ms at 100 MHz): after reset the switch value is 11 and becomes 00 (the pins) after 20 ms (123 ticks of 163.8 us), not before 19.5 ms"""
+    if os.environ.get("REAL") != "1":
+        return
+    cpu, _ = await start(dut)
+    assert st_fields(await cpu.read(STATUS))["sw_db"] == 3
+    await ClockCycles(dut.clk, 1_950_000)
+    assert st_fields(await cpu.read(STATUS))["sw_db"] == 3, "debounce shorter than 19.5 ms"
+    await ClockCycles(dut.clk, 100_000)
+    assert st_fields(await cpu.read(STATUS))["sw_db"] == 0, "debounce longer than 20.5 ms"

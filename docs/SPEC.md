@@ -20,7 +20,12 @@ Modes:
 - SNIFF: passive listen (DE = 0); every byte on the bus becomes events.
 - ADAPTER: host sends frames; FPGA transmits with automatic DE and optional
   CRC append, and still reports all bus traffic (own TX flagged).
-- LOOPBACK: TX routed internally to RX, transceiver disabled (self-test).
+- LOOPBACK: TX routed internally to RX, transceiver disabled (self-test); the TX and DE pins stay idle.
+
+Mode selection (Phase 7b, docs/mode_ctrl.md): two pins, MODE0 = PIN_21 and MODE1 = PIN_22 (pull-ups, switch/jumper to GND), read as {PIN_22, PIN_21}:
+`11` SNIFF (nothing connected = default = safest), `01` ADAPTER, `10` LOOPBACK, `00` software control (`CTRL.mode`, used from Phase 6; until then it behaves as SNIFF in the firmware).
+The FPGA debounces the pins (20 ms) and applies the mode itself: **slow in, fast out** (entering ADAPTER needs the debounced value, leaving it stops the transmitter at the next character
+boundary at once). **Hardware-enforced safety, independent of CTRL and firmware: whenever the effective mode is not ADAPTER, DE = 0 and the TX pin idles high.**
 
 The host infers master/slave direction from Modbus request/response
 alternation; it cannot be known electrically on a half-duplex pair.
@@ -87,7 +92,7 @@ Modules:
 7. auto_de: DE rises before the first start bit (lead, 1/16-bit units, DE_TIMING reset value 1), stays high for the whole frame (it cannot fall mid-character or between back-to-back
    characters, whatever the data), and falls `tail` (reset value 0) ticks after the last stop bit; never drops mid-character for any data pattern. Docs: docs/auto_de.md.
 8. tx_path: TX FIFO (256 × 8, one block RAM) → optional CRC append → wait bus idle ≥ t3.5 (`bus_idle`) → uart_tx + auto_de, with the echo check (collision / echo_missing abort
-   the frame at a character boundary), `own_tx`, abort in every state and the TX_DONE event. **The DE pin is `de_core & mode == ADAPTER`, the only driver, proven for every
+   the frame at a character boundary), `own_tx`, abort in every state and the TX_DONE event. **The DE pin is `de_core & mode == ADAPTER`, the only driver, and the TX pin is held high outside ADAPTER (Phase 7b); both proven for every
    internal state by `make prove-de`.** Docs: docs/tx_path.md.
 9. event_fifo: events to the CPU; on full, drop and count, then emit an
    OVERFLOW event when space returns.

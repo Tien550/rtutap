@@ -2,11 +2,15 @@
 // AG32 platform wrapper of rtutap_core (Phase 7a, docs/phase7a_plan.md): the reference AHB -> APB bridge, the vendor-neutral register bus of rtl/regs.v
 // (docs/registers.md: APB setup phase = we / re, pready = ready, prdata = rdata, one wait state per read), the reset synchronizer and the pins.
 //
-//   CPU window MMIO_BASE = 0x60000000: the core decodes paddr[5:2] (16 registers); higher address bits alias (not relied on).
+//   CPU window MMIO_BASE = 0x60000000: the core decodes paddr[5:2] (16 registers) while paddr[6] = 0. **Platform window (paddr[6] = 1, 0x60000040):** write-only LED register,
+//   [3:0] = led3..led0 pin levels (reset 0 = pin low); reads of this window return the core's aliased data and must not be used. The core never sees accesses with paddr[6] = 1.
 //   local_int[0] = irq[0] (events available), local_int[1] = irq[1] (fault), both level.
 //   rs485_de is rtutap_core's pin output with nothing in between (CLAUDE.md); rs485_rxd has a weak pull-up in rtutap_sniff.asf.
 // Every unused AHB-master / DMA output is driven explicitly: the native flow ties undriven nets to 0 and P&R rejects slave_ahb_hready = 0.
-module rtutap_platform_ip (
+module rtutap_platform_ip #(
+  parameter integer MODE_PRE_BITS = 14,             // mode switch debounce: LFSR prescaler width (period 16383 clocks = 163.8 us) ...
+  parameter integer MODE_DEB_TICKS = 123            // ... and stable ticks: 123 x 163.8 us = 20.1 ms (tests override them)
+) (
   input         sys_clock,
   input         bus_clock,
   input         resetn,
@@ -42,7 +46,11 @@ module rtutap_platform_ip (
   // RS-485 pins (rtutap_sniff.ve)
   input         rs485_rxd,
   output        rs485_txd,
-  output        rs485_de
+  output        rs485_de,
+  // mode switches (PIN_21 = mode0, PIN_22 = mode1, pull-ups, to GND) and the button SW2 (PIN_29, pull-up, never driven)
+  input         mode0, mode1, sw2,
+  // board LEDs (PIN_25..28), written through the platform window
+  output        led0, led1, led2, led3
 );
 
 wire        apb_psel, apb_penable, apb_pwrite, apb_pready, apb_pslverr;
@@ -92,14 +100,22 @@ wire        core_ready;
 wire [31:0] core_rdata;
 wire [1:0]  core_irq;
 
-rtutap_core #(.CLK_HZ(32'd100_000_000)) u_core (
+rtutap_core #(.CLK_HZ(32'd100_000_000), .MODE_PRE_BITS(MODE_PRE_BITS), .MODE_DEB_TICKS(MODE_DEB_TICKS)) u_core (
   .clk(bus_clock), .rst(rst),
-  .rs485_rxd(rs485_rxd), .rs485_txd(rs485_txd), .rs485_de(rs485_de),
+  .rs485_rxd(rs485_rxd), .rs485_txd(rs485_txd), .rs485_de(rs485_de), .mode_sw({mode1, mode0}), .sw2_pin(sw2),
   .addr(apb_paddr[5:2]), .wdata(apb_pwdata),
-  .we(apb_psel && !apb_penable &&  apb_pwrite),
-  .re(apb_psel && !apb_penable && !apb_pwrite),
+  .we(apb_psel && !apb_penable &&  apb_pwrite && !apb_paddr[6]),
+  .re(apb_psel && !apb_penable && !apb_pwrite && !apb_paddr[6]),
   .rdata(core_rdata), .ready(core_ready), .irq(core_irq)
 );
+
+// platform window: LED register (write only)
+reg [3:0] led_q;
+always @(posedge bus_clock) begin
+  if (rst)                                                                    led_q <= 4'b0000;
+  else if (apb_psel && !apb_penable && apb_pwrite && apb_paddr[6])            led_q <= apb_pwdata[3:0];
+end
+assign {led3, led2, led1, led0} = led_q;
 
 assign apb_prdata  = core_rdata;
 assign apb_pready  = core_ready;

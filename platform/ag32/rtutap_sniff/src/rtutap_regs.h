@@ -19,6 +19,9 @@
 #define RT_TS_LO       (RT_BASE + 0x38)   // RO  the read latches TS_HI
 #define RT_TS_HI       (RT_BASE + 0x3C)   // RO
 
+// platform window (address bit 6, wrapper logic/rtutap_platform_ip.v): write-only, any word of the window; reads are not defined
+#define RT_LED         (RT_BASE + 0x40)   // WO  [3:0] = led3..led0 = PIN_28..PIN_25 levels (1 = pin high), reset 0
+
 #define RT_CTRL_RUN        (1u << 0)
 #define RT_MODE_SNIFF      0u
 #define RT_MODE_ADAPTER    1u             // NOT used by the Phase 7a firmware (sniff-only scope, no transceiver)
@@ -38,6 +41,10 @@
 #define RT_ST_TX_MODE_REJ  (1u << 9)
 #define RT_ST_TX_COUNT(s)  (((s) >> 11) & 0x1FFu)
 #define RT_ST_RUN          (1u << 20)
+#define RT_ST_SW_DB(s)     (((s) >> 21) & 3u)   // debounced switch {PIN_22, PIN_21}: 11 SNIFF, 01 ADAPTER, 10 LOOPBACK, 00 software control
+#define RT_ST_APPLIED(s)   (((s) >> 23) & 3u)   // applied mode: 0 SNIFF, 1 ADAPTER, 2 LOOPBACK
+#define RT_ST_PENDING      (1u << 25)
+#define RT_ST_BTN          (1u << 26)           // SW2 pressed
 
 #define RT_TX_SEND         (1u << 0)
 #define RT_TX_APPEND_CRC   (1u << 1)

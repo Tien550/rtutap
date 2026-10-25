@@ -53,6 +53,10 @@ module regs #(
     input  wire        tx_wr_rejected,
     input  wire        tx_mode_rejected,
     input  wire [8:0]  tx_fifo_count,
+    input  wire [1:0]  sw_db,            // debounced hardware mode switch {PIN_22, PIN_21}
+    input  wire [1:0]  mode_applied,     // applied mode (before the run gate)
+    input  wire        mode_pending,
+    input  wire        btn_pressed,      // SW2
     output wire [1:0]  irq
 );
     localparam [31:0] VERSION = 32'h0001_0001;
@@ -71,7 +75,7 @@ module regs #(
     wire        nonempty = ev_nonempty;
     wire [3:0]  raddr    = (addr == 4'd9) ? 4'd8 : addr;      // EVENT_HI reads the same hold register as EVENT_LO
     wire        flt      = ev_overflow | line_low_long | tx_overflow | tx_wr_rejected | tx_mode_rejected;
-    wire [31:0] status   = {11'd0, run, tx_fifo_count, 1'b0, tx_mode_rejected, tx_wr_rejected, tx_overflow, tx_state, bus_idle,
+    wire [31:0] status   = {5'd0, btn_pressed, mode_pending, mode_applied, sw_db, run, tx_fifo_count, 1'b0, tx_mode_rejected, tx_wr_rejected, tx_overflow, tx_state, bus_idle,
                             line_low_long, ev_overflow, nonempty};
 
     assign ready      = ~rwait;

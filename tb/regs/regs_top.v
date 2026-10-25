@@ -41,6 +41,10 @@ module regs_top #(
     input  wire        tx_wr_rejected,
     input  wire        tx_mode_rejected,
     input  wire [8:0]  tx_fifo_count,
+    input  wire [1:0]  sw_db,
+    input  wire [1:0]  mode_applied,
+    input  wire        mode_pending,
+    input  wire        btn_pressed,
     output wire [1:0]  irq
 );
     initial clk = 1'b0;
@@ -53,6 +57,7 @@ module regs_top #(
         .tx_wr_en(tx_wr_en), .tx_wr_data(tx_wr_data), .tx_send(tx_send), .tx_append(tx_append), .tx_abort(tx_abort), .tx_flush(tx_flush),
         .ev_head(ev_head), .ev_nonempty(ev_nonempty), .drop_count(drop_count), .ev_dropped(ev_dropped), .ev_pop(ev_pop), .drop_clr(drop_clr),
         .ts(ts), .line_low_long(line_low_long), .bus_idle(bus_idle), .tx_state(tx_state), .tx_overflow(tx_overflow),
-        .tx_wr_rejected(tx_wr_rejected), .tx_mode_rejected(tx_mode_rejected), .tx_fifo_count(tx_fifo_count), .irq(irq)
+        .tx_wr_rejected(tx_wr_rejected), .tx_mode_rejected(tx_mode_rejected), .tx_fifo_count(tx_fifo_count),
+        .sw_db(sw_db), .mode_applied(mode_applied), .mode_pending(mode_pending), .btn_pressed(btn_pressed), .irq(irq)
     );
 endmodule

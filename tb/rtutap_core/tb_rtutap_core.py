@@ -44,6 +44,10 @@ TOL_US = 2 + 6 * P / 1e6                            # timestamp tolerance of a s
 EOF_TOL_US = TOL_US + TICK_US + 4 * P / 1e6 + 1     # the EOF stamp is quantised to the tick16 grid and captured a clock later
 
 
+DEB = ((CLK_HZ // 50 + 8191) // 16383 + 1) * 16383          # clocks the mode switch debounce needs at most (DEB_TICKS ticks of 16383 clocks, 20 ms)
+STATUS_CORE = 0x1FFFFF                      # STATUS bits [20:0] (bits [26:21] are the mode switch fields of Phase 7b)
+
+
 def rb():
     return random.randrange(256)
 
@@ -155,6 +159,8 @@ class Core:
         d.echo_delay.value = 1
         d.echo_flip.value = 0
         d.echo_mute.value = 0
+        d.mode_sw.value = 0                      # switch position 00 = software control: CTRL.mode decides (the hardware switches have their own tests)
+        d.sw2_pin.value = 1
         d.rst.value = 1 if do_reset else 0
         await FallingEdge(d.clk)
         self.log = EdgeLog(d, ["rs485_txd", "rs485_de", "line"])
@@ -163,7 +169,7 @@ class Core:
             await ClockCycles(d.clk, 3)
             await FallingEdge(d.clk)
             d.rst.value = 0
-            await ClockCycles(d.clk, 3)
+            await ClockCycles(d.clk, DEB + 20)   # the mode switch debounce (20 ms) makes sw_db = 00 (switch position 00 = software control)
 
     async def _de_monitor(self):
         """The DE pin may only be high when the mode the core sees is ADAPTER (run = 1 and CTRL.mode = 01), at every clock."""
@@ -281,7 +287,7 @@ async def registers_and_cold_start(dut):
     bus = c.bus
     assert await bus.read(VERSION) == 0x00010001
     assert await bus.read(R_CLK_HZ) == CLK_HZ
-    assert await bus.read(CTRL) == 0 and await bus.status() == 0, "core not in its reset state"
+    assert await bus.read(CTRL) == 0 and await bus.status() & STATUS_CORE == 0, "core not in its reset state"
     await ClockCycles(dut.clk, 50)
     assert await bus.read(TS_LO) == 0, "the timestamp runs while run = 0"
     await c.configure()
@@ -554,7 +560,7 @@ async def loopback_mode(dut):
     dones = events_of(items, 6)
     assert len(dones) == 1 and dones[0].flags == 0 and dones[0].aux == len(wire)
     assert not c.log.times("rs485_de", 1), "DE pin rose in LOOPBACK"
-    assert [x[0] for x in decode_wire(c.log)] == list(wire)
+    assert not [1 for t, v in c.log.log["rs485_txd"][1:] if v == 0], "TXD pin moved in LOOPBACK (the pin idles high outside ADAPTER; the loop is internal)"
     assert not c.de_violations
 
 
@@ -671,13 +677,13 @@ async def run_gating_and_reconfiguration(dut):
     assert (await bus.status()) & 1, "no event in the FIFO"
     await bus.write(CTRL, ctrl(run=0, mode=MODE_ADAPTER))
     await ClockCycles(dut.clk, 20)
-    assert (await bus.status()) == 0, "run = 0 must empty the event FIFO"
+    assert (await bus.status()) & STATUS_CORE == 0, "run = 0 must empty the event FIFO"
     s = Script().frame(append_crc(bytes(modbus_request())), gap_bits=0)
     await s.play(dut)
     await send_frame(c, [1, 3, 0, 0, 0, 1])
     await ClockCycles(dut.clk, 200)
     st = await bus.status()
-    assert st == 0, f"STATUS with run = 0 and bus traffic / commands: {st:#x}"
+    assert st & STATUS_CORE == 0, f"STATUS with run = 0 and bus traffic / commands: {st:#x}"
     assert not c.log.times("rs485_de", 1) and not [1 for t, v in c.log.log["rs485_txd"][1:] if v == 0]
     # run, send a long frame, then run = 0 in the middle
     await bus.write(CTRL, ctrl(run=1, mode=MODE_ADAPTER))
@@ -692,7 +698,7 @@ async def run_gating_and_reconfiguration(dut):
     assert fall and fall[0] <= t_w + 6 * P, f"DE fell {(fall[0] - t_w) / P if fall else None} clocks after the CTRL write started"
     assert int(dut.rs485_de.value) == 0
     await ClockCycles(dut.clk, 20)
-    assert int(dut.rs485_txd.value) == 1 and (await bus.status()) == 0
+    assert int(dut.rs485_txd.value) == 1 and (await bus.status()) & STATUS_CORE == 0
     # reconfigure to another line format and run again
     other = 0 if PAR else 1
     await c.configure(par=other, stop2=0)
@@ -716,7 +722,7 @@ async def run_gating_and_reconfiguration(dut):
 
 @cocotb.test()
 async def mode_safety_through_registers(dut):
-    """The DE pin and the txd line stay idle in SNIFF, in the reserved mode and (DE only) in LOOPBACK whatever the CPU writes: FIFO bytes, send, abort, flush, CTRL
+    """The DE pin and the txd line stay idle in SNIFF, in the reserved mode and in LOOPBACK (Phase 7b: the TX pin is held high outside ADAPTER) whatever the CPU writes: FIFO bytes, send, abort, flush, CTRL
     changes; a mode change away from ADAPTER in the middle of a frame drops DE within 3 clocks. The per-clock DE monitor (mode_eff) runs in every test."""
     c = await new_core(dut)
     bus = c.bus
@@ -745,8 +751,7 @@ async def mode_safety_through_registers(dut):
                 await c.wait_bus_idle()
         await ClockCycles(dut.clk, 20)
         assert not [t for t in c.log.times("rs485_de", 1) if t >= t0], f"DE rose in mode {mode}"
-        if mode != MODE_LOOPBACK:
-            assert not [t for t, v in c.log.log["rs485_txd"][1:] if v == 0 and t >= t0], f"txd moved in mode {mode}"
+        assert not [t for t, v in c.log.log["rs485_txd"][1:] if v == 0 and t >= t0], f"txd moved in mode {mode}"
     assert not c.de_violations
 
 
@@ -833,7 +838,7 @@ async def power_up_without_reset(dut):
     assert n > 120, f"only {n} registers zeroed"
     await ClockCycles(dut.clk, 100)
     assert int(dut.rs485_de.value) == 0 and int(dut.rs485_txd.value) == 1 and int(dut.irq.value) == 0
-    assert await c.bus.status() == 0 and await c.bus.read(CTRL) == 0
+    assert await c.bus.status() & STATUS_CORE == 0 and await c.bus.read(CTRL) == 0
     await c.start(mode=MODE_SNIFF)
     c.collect()
     frame = append_crc(bytes(modbus_request()))
@@ -842,3 +847,125 @@ async def power_up_without_reset(dut):
     await c.stop_collect()
     assert [f.data for f in frames_of(c.decode())] == [frame]
     assert not c.log.times("rs485_de", 1) and not c.de_violations
+
+
+def st_fields(st):
+    return dict(sw_db=(st >> 21) & 3, applied=(st >> 23) & 3, pending=(st >> 25) & 1, btn=(st >> 26) & 1)
+
+
+@cocotb.test(skip=BAUD < 1200)
+async def hardware_switch_modes(dut):
+    """Phase 7b: the switch pins (PIN_22, PIN_21) decide the mode, CTRL.mode only counts at 00. 11 SNIFF: a send is rejected, pins idle even though CTRL.mode asks for ADAPTER;
+    01 ADAPTER: the frame goes out with DE; 10 LOOPBACK: the frame stays inside (TXD pin idle) and comes back as own_tx events; 00: CTRL.mode. STATUS shows switch, applied mode, pending."""
+    c = await new_core(dut)
+    bus = c.bus
+    await c.configure(lead=2, tail=2)
+    await bus.write(CTRL, ctrl(run=1, mode=MODE_ADAPTER))          # software asks for ADAPTER ...
+    await ClockCycles(dut.clk, 12)
+    f = st_fields(await bus.status())
+    assert f == dict(sw_db=0, applied=1, pending=0, btn=0), f"position 00: {f}"
+    dut.mode_sw.value = 0b11                                        # ... but the switch says SNIFF
+    await ClockCycles(dut.clk, DEB + 30)
+    f = st_fields(await bus.status())
+    assert f == dict(sw_db=3, applied=0, pending=0, btn=0), f"position 11: {f}"
+    t0 = get_sim_time("ps")
+    await c.wait_bus_idle()
+    await send_frame(c, modbus_request())
+    await ClockCycles(dut.clk, 40)
+    assert (await bus.status()) & (1 << 9), "tx_mode_rejected not set: the send was not refused in switch position 11"
+    assert int(dut.rs485_de.value) == 0 and not [1 for t, v in c.log.log["rs485_txd"][1:] if v == 0 and t >= t0]
+    await bus.write(TX_CTRL, TX_FLUSH)
+    # 01 = ADAPTER
+    dut.mode_sw.value = 0b01
+    await ClockCycles(dut.clk, DEB + 30)
+    f = st_fields(await bus.status())
+    assert f == dict(sw_db=1, applied=1, pending=0, btn=0), f"position 01: {f}"
+    c.collect()
+    req = modbus_request()
+    wire = append_crc(bytes(req))
+    t_cmd = get_sim_time("ps")
+    n_done0 = n_type(c.words, 6)
+    await send_frame(c, req)
+    await wait_for(lambda: n_type(c.words, 6) > n_done0, "TX_DONE in ADAPTER by switch", TX_TIMEOUT_PS)
+    assert bytes(x[0] for x in decode_wire(c.log, t_cmd)) == wire
+    assert len([t for t in c.log.times("rs485_de", 1) if t >= t_cmd]) == 1
+    # 10 = LOOPBACK: nothing on the pins
+    await c.settle(2.0)
+    dut.mode_sw.value = 0b10
+    await ClockCycles(dut.clk, DEB + 30)
+    f = st_fields(await bus.status())
+    assert f == dict(sw_db=2, applied=2, pending=0, btn=0), f"position 10: {f}"
+    t_lb = get_sim_time("ps")
+    n_done0 = n_type(c.words, 6)
+    await send_frame(c, req)
+    await wait_for(lambda: n_type(c.words, 6) > n_done0, "TX_DONE in LOOPBACK by switch", TX_TIMEOUT_PS)
+    await c.settle(2.0)
+    assert not [1 for t, v in c.log.log["rs485_txd"][1:] if v == 0 and t >= t_lb], "TXD pin moved in LOOPBACK"
+    assert not [t for t in c.log.times("rs485_de", 1) if t >= t_lb], "DE rose in LOOPBACK"
+    # 00 with CTRL.mode = SNIFF
+    dut.mode_sw.value = 0b00
+    await bus.write(CTRL, ctrl(run=1, mode=MODE_SNIFF))
+    await ClockCycles(dut.clk, DEB + 30)
+    f = st_fields(await bus.status())
+    assert f == dict(sw_db=0, applied=0, pending=0, btn=0), f"position 00 SNIFF: {f}"
+    await c.stop_collect()
+    items = c.decode()
+    own = [x for x in frames_of(items) if x.own]
+    assert [x.data for x in own] == [wire, wire] and all(x.crc_ok for x in own), f"own frames {own}"
+    assert not c.de_violations
+
+
+@cocotb.test(skip=BAUD < 1200)
+async def switch_leaves_adapter_mid_frame(dut):
+    """Fast out: the switch moves from ADAPTER to SNIFF in the middle of a long frame: the transmitter stops at a character boundary (every character on the pin is
+    complete), DE falls after the tail, TX_DONE is `aborted` with fewer characters than queued, the applied mode follows, the pins idle afterwards."""
+    c = await new_core(dut)
+    bus = c.bus
+    LEAD, TAIL = 2, 4
+    tick = BIT_PS / 16
+    dut.mode_sw.value = 0b01
+    await ClockCycles(dut.clk, DEB + 30)
+    await c.start(mode=MODE_SNIFF, lead=LEAD, tail=TAIL)            # CTRL.mode is ignored with the switch at 01
+    f = st_fields(await bus.status())
+    assert f["applied"] == 1 and f["sw_db"] == 1, f
+    c.collect()
+    body = [rb() for _ in range(16 if SLOW else 24)]
+    t_cmd = get_sim_time("ps")
+    await send_frame(c, body, append=False)
+    await wait_for(lambda: bool([t for t in c.log.times("rs485_de", 1) if t >= t_cmd]), "DE rising", TX_TIMEOUT_PS, step_ps=BIT_PS)
+    await Timer(int(LEAD * tick + 5.5 * CB * BIT_PS), "ps")        # five and a half characters later: in the middle of the sixth
+    t_sw = get_sim_time("ps")
+    dut.mode_sw.value = 0b11
+    await wait_for(lambda: n_type(c.words, 6) > 0, "TX_DONE after the switch", 8 * TX_TIMEOUT_PS)
+    await c.settle(2.0)
+    sent = decode_wire(c.log, t_cmd)                                # raises when a character is cut (bits differ from the expected levels)
+    assert 5 <= len(sent) < len(body), f"{len(sent)} characters sent of {len(body)}"
+    assert bytes(x[0] for x in sent) == bytes(body[:len(sent)])
+    falls = [t for t in c.log.times("rs485_de", 0) if t >= t_sw]
+    assert len(falls) == 1, f"DE falls {falls}"
+    assert falls[0] - t_sw <= (CB + 1) * BIT_PS + (TAIL + 3) * tick + 30 * P, f"DE fell {(falls[0] - t_sw) / BIT_PS:.2f} bit times after the switch"
+    assert falls[0] - sent[-1][2] >= TAIL * tick - 2 * P, "DE fell before the tail was over"
+    await c.stop_collect()
+    items = c.decode()
+    dones = events_of(items, 6)
+    assert len(dones) == 1 and dones[0].flags & 4 and dones[0].aux == len(sent), f"TX_DONE {dones}"
+    f = st_fields(await bus.status())
+    assert f["applied"] == 0, f                                     # fast out: the applied mode left ADAPTER long before the 20 ms debounce is over
+    await ClockCycles(dut.clk, DEB + 30)
+    f = st_fields(await bus.status())
+    assert f["applied"] == 0 and f["sw_db"] == 3 and f["pending"] == 0, f
+    assert int(dut.rs485_de.value) == 0 and int(dut.rs485_txd.value) == 1
+    assert not c.de_violations
+
+
+@cocotb.test()
+async def button_in_status(dut):
+    """SW2 (sw2_pin, active low) is synchronized and shown in STATUS[26]."""
+    c = await new_core(dut)
+    assert not (await c.bus.status()) >> 26 & 1
+    dut.sw2_pin.value = 0
+    await ClockCycles(dut.clk, 6)
+    assert (await c.bus.status()) >> 26 & 1
+    dut.sw2_pin.value = 1
+    await ClockCycles(dut.clk, 6)
+    assert not (await c.bus.status()) >> 26 & 1

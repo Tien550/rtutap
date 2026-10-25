@@ -10,7 +10,7 @@ $skill = Join-Path $root '.claude\skills\ag32-build-flash\build_flash.ps1'
 $afrun = Join-Path $env:USERPROFILE '.platformio\packages\tool-agrv_logic\bin\af_run.bat'
 $proj  = 'platform\ag32\rtutap_sniff'
 $logic = Join-Path $here 'logic'
-$mods  = @('baud_gen', 'uart_rx', 'uart_tx', 'crc16_modbus', 'timestamp', 'frame_detector', 'auto_de', 'tx_path', 'event_fifo', 'regs', 'rtutap_core')
+$mods  = @('baud_gen', 'uart_rx', 'uart_tx', 'crc16_modbus', 'timestamp', 'frame_detector', 'auto_de', 'tx_path', 'event_fifo', 'regs', 'mode_ctrl', 'rtutap_core')
 
 function PostRouteFmax([string]$log) {
   $t = (Get-Content $log) -join "`n"

@@ -1,5 +1,7 @@
 # Phase 7a — on-board self-test (minimal Phase 7, no external signal source)
 
+> **Pin map note (2026-10-26):** this document uses the Phase 7a pins RX 25 / TX 26 / DE 27. They carry the board LEDs; Phase 7b moved the RS-485 pins to **RX 16 / TX 17 / DE 18** (BOARD.md §0). The results below stay valid for the logic/firmware behaviour.
+
 Re-scoped 2026-10-26 after the board was identified (AG32VF303CCT6, LQFP-48; docs/ag32/BOARD.md §0). The first flash of the new design was approved by the owner in the same message
 (via the `ag32-build-flash` skill script). Original plan (USB-serial source on PIN_66, QModMaster) is dropped: the 100-pin pin numbers do not exist on this chip.
 

@@ -29,7 +29,7 @@ void rt_fmt_init(rt_fmt_t *f, rt_emit_fn emit, void *ctx) {
 }
 
 void rt_fmt_reset_stream(rt_fmt_t *f) {
-  f->epoch = 0; f->post_roll = 0; f->in_frame = 0; f->n = 0; f->have_eof = 0; f->last_eof_us = 0; f->sof_us = 0;
+  f->epoch = 0; f->post_roll = 0; f->in_frame = 0; f->n = 0; f->have_eof = 0; f->last_eof_us = 0; f->sof_us = 0; f->pair_valid = 0;
 }
 
 uint64_t rt_fmt_abs_us(const rt_fmt_t *f, uint64_t ts40) {
@@ -63,22 +63,54 @@ static void put_names(out_t *o, unsigned flags, const char *const *names, unsign
   if (first) put_s(o, none);
 }
 
-static void emit_frame(rt_fmt_t *f, unsigned eof_flags, unsigned eof_count) {
+static uint32_t hash_bytes(const uint8_t *d, unsigned n) {
+  uint32_t h = 2166136261u;
+  for (unsigned i = 0; i < n; i++) { h ^= d[i]; h *= 16777619u; }
+  return h;
+}
+
+// request / response pairing (see rtutap_fmt.h): returns 1 and the response time when this CRC-OK frame answers the stored one
+static int pair_frame(rt_fmt_t *f, unsigned len, int crc_ok, uint64_t eof_us, uint32_t *rsp_us) {
+  unsigned kept = f->n < RT_FMT_MAX_BYTES ? f->n : RT_FMT_MAX_BYTES;
+  int is_rsp = 0;
+  if (!crc_ok || len < 4 || f->n != len || kept < 2) { f->pair_valid = 0; return 0; }
+  uint8_t addr = f->data[0], fc = f->data[1];
+  uint32_t h = hash_bytes(f->data, kept);
+  if (f->pair_valid && addr == f->pair_addr && addr != 0 && (fc == f->pair_fc || fc == (uint8_t)(f->pair_fc | 0x80u)) && f->sof_us >= f->pair_eof_us) {
+    uint64_t gap = f->sof_us - f->pair_eof_us;
+    int same = (len == f->pair_len && h == f->pair_hash);
+    if (gap <= (same ? 200000u : 1000000u)) { is_rsp = 1; *rsp_us = (uint32_t)gap; }
+  }
+  if (is_rsp) f->pair_valid = 0;                           // a response is not the request of the next one
+  else { f->pair_valid = 1; f->pair_addr = addr; f->pair_fc = fc; f->pair_len = len; f->pair_hash = h; f->pair_eof_us = eof_us; }
+  return is_rsp;
+}
+
+static void emit_frame(rt_fmt_t *f, unsigned eof_flags, unsigned eof_count, uint64_t eof_us) {
   static const char *const err_names[] = { "", "par", "frm", "gap", "short", "long", "ovf" };
   char line[RT_FMT_LINE_MAX]; out_t o = { line, line + sizeof line - 1 };
   unsigned kept = f->n < RT_FMT_MAX_BYTES ? f->n : RT_FMT_MAX_BYTES;
+  uint32_t rsp_us = 0;
+  int has_rsp = pair_frame(f, eof_count, (eof_flags & 1u) != 0, eof_us, &rsp_us);
   put_c(&o, '['); put_seconds(&o, f->sof_us); put_s(&o, "] len="); put_u(&o, eof_count, 1);
   if (eof_count != f->n) { put_s(&o, " got="); put_u(&o, f->n, 1); }
   put_s(&o, (eof_flags & 1u) ? " CRC=OK" : " CRC=BAD");
   if (f->own_all) put_s(&o, " TX"); else if (f->own_any) put_s(&o, " TX?");
   if (eof_flags & 0x7Eu) { put_s(&o, " ERR="); put_names(&o, eof_flags & 0x7Eu, err_names, 7, ""); }
-  put_s(&o, " gap=");
-  if (f->have_eof) { put_c(&o, '+'); put_ms(&o, f->sof_us > f->last_eof_us ? f->sof_us - f->last_eof_us : 0); put_s(&o, "ms"); }
-  else put_c(&o, '-');
+  if (has_rsp) { put_s(&o, " rsp=+"); put_ms(&o, rsp_us); put_s(&o, "ms"); }
   put_s(&o, "  ");
   for (unsigned i = 0; i < kept; i++) { if (i) put_c(&o, ' '); put_hex2(&o, f->data[i]); }
   if (f->n > kept) put_s(&o, " ...");
   finish(f, line, &o);
+  if (eof_flags & 8u) {
+    char w[96]; out_t wo = { w, w + sizeof w - 1 };
+    put_c(&wo, '['); put_seconds(&wo, f->sof_us); put_s(&wo, "] WARN gap violation (silence between t1.5 and t3.5 inside a frame)");
+    finish(f, w, &wo);
+  }
+  if (f->on_frame) {
+    rt_frame_info_t fi = { f->data, eof_count, eof_flags, (eof_flags & 1u) != 0, f->own_all, f->own_any, f->sof_us, eof_us, has_rsp, rsp_us };
+    f->on_frame(&fi, f->frame_ctx);
+  }
 }
 
 void rt_fmt_event(rt_fmt_t *f, uint32_t lo, uint32_t hi) {
@@ -111,13 +143,13 @@ void rt_fmt_event(rt_fmt_t *f, uint32_t lo, uint32_t hi) {
       f->frames++;
       if (!(flags & 1u)) f->bad_crc++;
       if (f->own_any) f->tx_frames++;
-      emit_frame(f, flags, aux);
+      emit_frame(f, flags, aux, abs_us);
       f->last_eof_us = abs_us; f->have_eof = 1;
       break;
     case 4: {                                         // OVERFLOW
       char line[96]; out_t o = { line, line + sizeof line - 1 };
       f->overflow_events++; f->lost_events += aux;
-      put_c(&o, '['); put_seconds(&o, abs_us); put_s(&o, "] OVERFLOW lost="); put_u(&o, aux, 1);
+      put_c(&o, '['); put_seconds(&o, abs_us); put_s(&o, "] WARN OVERFLOW lost="); put_u(&o, aux, 1);
       put_s(&o, (flags & 1u) ? " sat=1" : " sat=0");
       finish(f, line, &o);
       break;

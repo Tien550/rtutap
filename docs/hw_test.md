@@ -29,25 +29,32 @@ Measure with the A/B pair **disconnected** from other nodes and a scope on the t
 - [ ] The second node transmits on top of an RTUtap frame: `collision`, the frame stops after that character, DE falls after the tail.
 - [ ] Stuck-low bus (A/B swapped, no bias): `line_low_long` / the host warning (Phase 5), RTUtap does not transmit.
 
-## 5. Phase 7a on-board self-test (rtutap_sniff firmware; nothing connected to PIN_25/26/27)
+## 5. Phase 7a on-board self-test (rtutap_sniff firmware, old pin map) — superseded by section 6
 
-Status 2026-10-26: the firmware self-test passed on the board (phase7a_plan.md); the logic-analyzer items below and the jumper test are **still open**.
+Pins in Phase 7a were RX 25 / TX 26 / DE 27, which carry the board LEDs: see section 6 for the current map and bench checks. Status 2026-10-26: the firmware self-test passed on the board (phase7a_plan.md); the baud sweep
+(`scripts/baud_sweep.ps1`) delivered all 200 lines intact at every rate up to 3 Mbaud. **Voltage warning, always: the AG32VF303CCT6 pins are NOT 5 V tolerant (IO absolute maximum 3.6 V).** Only 3.3 V logic; the MAX3485 module on 3.3 V.
 
-Plan and pass criteria: [phase7a_plan.md](phase7a_plan.md). Results are recorded there (Results section).
-
-**Voltage warning: the AG32VF303CCT6 pins are NOT 5 V tolerant (IO absolute maximum 3.6 V).** Never connect a 5 V signal, a 5 V USB-serial adapter or an RS-485 transceiver output powered from 5 V
-to any header pin; only 3.3 V logic (a transceiver on 3.3 V, like the MAX3485, is fine).
-
-Bench check for the owner (the firmware cannot see these; **logic analyzer / scope, GND connected**):
-
-- [ ] Channels: PIN_27 (`rs485_de`) and PIN_26 (`rs485_txd`). Trigger on any edge of PIN_27, capture at >= 10 MS/s over: (a) **power-up** (unplug and re-plug the POWER Type-C), (b) **FPGA configuration** (flash the logic with the skill script, `build_flash.ps1 -Logic -Flash`), (c) **firmware flashing / reset** (`reset_run_uart.ps1`).
-  Expected: **PIN_27 low in every case** (record any glitch: amplitude and duration; OPEN_QUESTIONS B7), **PIN_26 idle high** outside the LOOPBACK phase (during LOOPBACK it carries the 9600-baud frames: it is only the internal loop, but the pin toggles too).
-- [ ] During the LOOPBACK phase PIN_26 shows `01 03 00 00 00 01 84 0A` at 9600 8E1 (compare with the UART0 log) and PIN_27 stays low.
-- [ ] Optional: jumper PIN_25 to GND (a header GND pin) during a SNIFF phase: the log shows `line_low_long ASSERTED` (and one break frame line after removing it, then `line_low_long CLEARED`). With PIN_25 open the weak pull-up keeps the line idle: no frame lines in the SNIFF phases.
-- [x] Baud sweep (`scripts/baud_sweep.ps1`), done 2026-10-26: all 200 lines intact at every rate up to 3 Mbaud (the maximum was not found); see phase7a_plan.md (Results).
 
 ## 4. Later phases
 
 - [ ] Loopback self-test (mode LOOPBACK, transceiver disabled).
 - [ ] Sniffing a known-good ESP32 RS485 bridge <-> STM32 node: frames, CRC verdicts, response times against the analyzer.
 - [ ] Event rate at 115200 baud with 4-byte frames and 256-byte frames: no `OVERFLOW`.
+
+## 6. Phase 7b: mode switches, TX idle rule, RS-485 module (pins RX 16 / TX 17 / DE 18, MODE0 21, MODE1 22, LEDs 25..28, SW2 29)
+
+Module (BOARD.md): MAX3485 module EN, VCC, RXD, TXD, GND / A, B, GND. +3.3 V -> VCC, GND -> GND, PIN_17 -> module DI (the module's driver input; check what its "RXD" label means), PIN_16 <- module RO (its "TXD"),
+PIN_18 -> EN. 3.3 V only. Remove the module's 120 ohm if the node is not at the end of the bus; if EN is high at power-up add 10 k EN -> GND. EN joins DE and /RE: no echo while transmitting (`echo_check` off).
+Switches: PIN_21 / PIN_22 to GND via jumper or switch; open = SNIFF.
+
+Logic analyzer: D0 = PIN_17 (TX, decoded 9600 8E1), D1 = PIN_18 (DE), D2 = PIN_16 (RX).
+
+- [ ] **Power-up and flashing** (all modes): trigger on a **rising edge of D1**; it must never fire during power-up, FPGA configuration, firmware flashing and reset. Record glitches (OPEN_QUESTIONS B7).
+- [ ] **SNIFF and LOOPBACK (switch 11 and 10):** D1 always low, D0 always high (also while `T` runs the LOOPBACK self-test on COM17: the frames stay inside the FPGA).
+- [ ] **ADAPTER (switch 01) with QModMaster** (COM17, 9600 8E1, slave 1, read holding register addr 0, count 1): D0 decodes `01 03 00 00 00 01 84 0A`; D1 rises before the first start bit, falls right after the last stop bit and never
+  drops in the middle of the frame; consecutive frames are separated by >= t3.5 (4.01 ms at 9600 8E1).
+- [ ] **Switching while sending:** with a long frame on the wire move the switch from 01 to 11: D1 falls after the current character plus the tail, D0 shows only complete characters, then idles high.
+- [ ] **Switch bounce:** 11 -> 01 takes 20 ms to become ADAPTER (STATUS `[24:23]` / the LED); 01 -> 11 reacts at once.
+- [ ] Optional: jumper PIN_16 to GND during a SNIFF phase: `line_low_long ASSERTED`; removing it clears it (and one break frame line).
+- [ ] LEDs (BOARD.md): the polarity/order test (key `L`) and the mode/frame indication.
+- [ ] SW2 in LOOPBACK runs the self-test (same as `T`).

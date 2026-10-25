@@ -4,7 +4,9 @@
 // Not part of rtutap_core.
 module core_top #(
     parameter CLK_PERIOD_PS = 10000,        // even, in ps
-    parameter [31:0] CLK_HZ = 32'd100_000_000
+    parameter [31:0] CLK_HZ = 32'd100_000_000,
+    parameter integer MODE_PRE_BITS = 14,
+    parameter integer MODE_DEB_TICKS = (CLK_HZ / 50 + (2 ** MODE_PRE_BITS - 1) / 2) / (2 ** MODE_PRE_BITS - 1)     // the real 20 ms
 ) (
     output reg         clk,
     input  wire        rst,
@@ -22,7 +24,9 @@ module core_top #(
     output wire        rs485_txd,
     output wire        rs485_de,
     output wire        line,
-    output wire        rs485_rxd
+    output wire        rs485_rxd,
+    input  wire [1:0]  mode_sw,             // {PIN_22, PIN_21}: the tests keep 00 (software control) unless they test the switches
+    input  wire        sw2_pin
 );
     reg [63:0] dsr;
     wire       line_d;
@@ -36,8 +40,8 @@ module core_top #(
     assign line_d    = (echo_delay == 6'd0) ? line : dsr[echo_delay - 6'd1];
     assign rs485_rxd = echo_mute ? 1'b1 : (line_d ^ echo_flip);
 
-    rtutap_core #(.CLK_HZ(CLK_HZ)) u_core (
-        .clk(clk), .rst(rst), .rs485_rxd(rs485_rxd), .rs485_txd(rs485_txd), .rs485_de(rs485_de),
+    rtutap_core #(.CLK_HZ(CLK_HZ), .MODE_PRE_BITS(MODE_PRE_BITS), .MODE_DEB_TICKS(MODE_DEB_TICKS)) u_core (
+        .clk(clk), .rst(rst), .rs485_rxd(rs485_rxd), .rs485_txd(rs485_txd), .rs485_de(rs485_de), .mode_sw(mode_sw), .sw2_pin(sw2_pin),
         .addr(addr), .wdata(wdata), .we(we), .re(re), .rdata(rdata), .ready(ready), .irq(irq)
     );
 endmodule

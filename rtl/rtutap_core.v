@@ -3,14 +3,18 @@
 //   rs485_rxd -> uart_rx -> frame_detector -> event merge -> event_fifo -> regs (EVENT_LO / HI) -> CPU
 //   regs -> tx_path (TX_FIFO / TX_CTRL) -> uart_tx + auto_de -> rs485_txd, rs485_de
 //
+// Mode: mode_ctrl (hardware switches PIN_21 / PIN_22, else CTRL.mode) gives `mode_applied`; `mode_eff = run ? mode_applied : SNIFF` is what tx_path, the LOOPBACK mux and the TX hold see.
+//
 // run (CTRL bit 0) = 0 holds everything except `regs` in reset (one clock delayed, registered) and forces the mode seen by tx_path to SNIFF
-// at once, so the DE gate is `de_core & run & CTRL.mode == ADAPTER`: a combinational AND of register flops (proved for every internal state by
+// at once, so the DE gate is `de_core & run & mode_applied == ADAPTER`: a combinational AND of flops (proved for every internal state by
 // scripts/prove_de.sh core). rs485_de is tx_path's gated pin output with no logic in between.
 // LOOPBACK (mode 10): the transmitter feeds the receiver internally, the transceiver stays disabled (DE gate).
 // Event merge: frame_detector > TX_DONE > TS_ROLLOVER (the grants of docs/timestamp.md); the merged event goes into event_fifo, which
 // registers it. OVERFLOW events are made inside event_fifo.
 module rtutap_core #(
-    parameter [31:0] CLK_HZ = 32'd100_000_000
+    parameter [31:0] CLK_HZ = 32'd100_000_000,
+    parameter integer MODE_PRE_BITS = 14,               // mode switch debounce: LFSR prescaler width ...
+    parameter integer MODE_DEB_TICKS = (CLK_HZ / 50 + (2 ** MODE_PRE_BITS - 1) / 2) / (2 ** MODE_PRE_BITS - 1)    // ... and stable ticks (20 ms); tests override them
 ) (
     input  wire        clk,
     input  wire        rst,             // synchronous, active high
@@ -18,6 +22,9 @@ module rtutap_core #(
     input  wire        rs485_rxd,
     output wire        rs485_txd,
     output wire        rs485_de,
+    // mode switches (PIN_21 / PIN_22) and button SW2 (PIN_29), asynchronous, pull-ups outside (docs/mode_ctrl.md)
+    input  wire [1:0]  mode_sw,         // {PIN_22, PIN_21}: 11 SNIFF, 01 ADAPTER, 10 LOOPBACK, 00 software (CTRL.mode)
+    input  wire        sw2_pin,         // 0 = pressed
     // register bus (regs.v)
     input  wire [3:0]  addr,
     input  wire [31:0] wdata,
@@ -40,8 +47,19 @@ module rtutap_core #(
 
     // ---- core reset (registered) and the mode tx_path sees ---------------------------------------------------------------------
     reg         core_rst;
-    wire [1:0]  mode_eff = run ? ctrl_mode : 2'b00;
+    wire [1:0]  mode_applied, sw_db;
+    wire        mode_abort, mode_pending, btn_pressed, tx_idle;
+    wire [1:0]  mode_eff = run ? mode_applied : 2'b00;
     always @(posedge clk) core_rst <= rst | ~run;
+
+    // lint waiver: the formal-check outputs are for scripts/prove_de.sh only
+    // verilator lint_off PINCONNECTEMPTY
+    mode_ctrl #(.CLK_HZ(CLK_HZ), .PRE_BITS(MODE_PRE_BITS), .DEB_TICKS(MODE_DEB_TICKS)) u_mc (
+        .clk(clk), .rst(rst), .sw_pins(mode_sw), .btn_pin(sw2_pin), .ctrl_mode(ctrl_mode), .tx_idle(tx_idle),
+        .mode_applied(mode_applied), .abort_req(mode_abort), .sw_db(sw_db), .pending(mode_pending), .btn_pressed(btn_pressed),
+        .chk_next_ok(), .chk_desired_ok()
+    );
+    // verilator lint_on PINCONNECTEMPTY
 
     // ---- time base, receiver ---------------------------------------------------------------------------------------------------
     wire        tick16, tick_us;
@@ -90,14 +108,17 @@ module rtutap_core #(
         .clk(clk), .rst(core_rst), .tick16(tick16), .ts(ts),
         .mode(mode_eff), .line_cfg(line_cfg), .de_lead(de_lead), .de_tail(de_tail), .echo_check(~echo_off),
         .wr_en(tx_wr_en), .wr_data(tx_wr_data), .cmd_send(tx_send), .cmd_append_crc(tx_append),
-        .cmd_abort(tx_abort), .cmd_flush(tx_flush),
+        .cmd_abort(tx_abort | mode_abort), .cmd_flush(tx_flush),
         .bus_idle(bus_idle), .rx_valid(rx_valid), .rx_data(rx_data), .rx_parity_err(rx_parity_err), .rx_framing_err(rx_framing_err),
         .txd(tx_txd), .de(rs485_de), .own_tx(tx_own), .state_o(tx_state), .fifo_count(tx_count),
         .st_overflow(tx_ovf), .st_wr_rejected(tx_wrrej), .st_mode_rejected(tx_moderej),
         .ev_grant(~det_v), .ev_valid(tx_v), .ev_word(tx_word)
     );
 
-    assign rs485_txd = tx_txd;
+    assign tx_idle = (tx_state == 3'd0);
+    // TX hold: the pin idles high unless the effective mode is ADAPTER (LOOPBACK keeps using the raw tx_txd internally). With `rs485_de` this is the pin safety rule
+    // proved by scripts/prove_de.sh core: mode_eff != ADAPTER => rs485_de = 0 and rs485_txd = 1, for every internal state.
+    assign rs485_txd = tx_txd | (mode_eff != 2'b01);
 
     // merge: the three valids are mutually exclusive by the grants, so the words are gated and ORed
     wire        in_v    = det_v | tx_v | roll_v;
@@ -121,6 +142,7 @@ module rtutap_core #(
         .tx_wr_en(tx_wr_en), .tx_wr_data(tx_wr_data), .tx_send(tx_send), .tx_append(tx_append), .tx_abort(tx_abort), .tx_flush(tx_flush),
         .ev_head(ev_head), .ev_nonempty(ev_nonempty), .drop_count(drop_count), .ev_dropped(ev_dropped), .ev_pop(ev_pop), .drop_clr(drop_clr),
         .ts(ts), .line_low_long(line_low), .bus_idle(bus_idle), .tx_state(tx_state), .tx_overflow(tx_ovf), .tx_wr_rejected(tx_wrrej),
-        .tx_mode_rejected(tx_moderej), .tx_fifo_count(tx_count), .irq(irq)
+        .tx_mode_rejected(tx_moderej), .tx_fifo_count(tx_count), .irq(irq),
+        .sw_db(sw_db), .mode_applied(mode_applied), .mode_pending(mode_pending), .btn_pressed(btn_pressed)
     );
 endmodule

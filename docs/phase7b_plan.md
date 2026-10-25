@@ -1,6 +1,8 @@
-# Phase 7b — hardware mode switches, TX idle rule, and a firmware that behaves like a converter (PLAN, awaiting approval)
+# Phase 7b — hardware mode switches, TX idle rule, and a firmware that behaves like a converter
 
-Requested 2026-10-26. Touches bus safety, the register map (STATUS) and SPEC §2/§4 → **needs approval before any code**. Flash for this session is approved by the owner once the plan is approved.
+Requested 2026-10-26. **Approved by the owner 2026-10-26 (D1-D6 as proposed, D4 with the fallback rule, D7 changed), flash approved for the session.**
+**Changes after approval (owner):** (1) the board LEDs are on PIN_25..28 and button SW2 on PIN_29, so the RS-485 pins moved to **RX = PIN_16 (pull-up), TX = PIN_17, DE = PIN_18** (no on-board loads); mode switches stay PIN_21 / PIN_22; every `PIN_25/26/27` below means 16/17/18 now. (2) LEDs are not skipped: one LED per effective mode, one blinks per received frame; polarity/order from a 3 s per-pin test (key `L`). (3) SW2 input only; in LOOPBACK a debounced press runs the self-test. (4) KiCad notes: external pull-ups + RC filter on PIN_21/22. (5) STATUS also carries `[26]` = SW2 pressed (my addition for (3)). Order: step 1 DAP-Link check (done: docs/phase7b_dlcheck.md), step 2 LED test, step 3 FPGA, step 4 firmware.
+Original text of the plan (touches bus safety, the register map and SPEC):  Flash for this session is approved by the owner once the plan is approved.
 Order stays: 7a (done) → **7b (this)** → Phase 6 (host package, software control through `CTRL.mode`) → full Phase 7 (USB CDC).
 
 ## 1. Change 1 — FPGA

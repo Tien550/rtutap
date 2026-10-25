@@ -1,13 +1,16 @@
 // Event stream -> one text line per frame (Phase 7a). Pure C, no SDK includes: the same code is built for the PC and tested against the simulation event dumps
 // (platform/ag32/rtutap_sniff/test/). Event word format: docs/event_format.md.
 //
-//   frame:     [12.345678] len=8 CRC=OK TX gap=+20.123ms  01 03 00 00 00 01 84 0A
-//              [12.346912] len=5 CRC=BAD ERR=par,gap gap=+1.250ms  01 03 02 00 05
+//   frame:     [12.345678] len=8 CRC=OK  01 03 00 00 00 01 84 0A
+//              [12.366000] len=7 CRC=OK rsp=+20.318ms  01 03 02 12 34 B5 33          (response to the previous frame: same address, same function or function|0x80)
+//              [12.346912] len=5 CRC=BAD ERR=par,gap  01 03 02 00 05
+//   WARN:      [12.346913] WARN gap violation (silence between t1.5 and t3.5 inside a frame)
 //   TX_DONE:   [12.345700] TX_DONE bytes=8 flags=none           (flags: collision,echo_missing,aborted,backed_off)
-//   OVERFLOW:  [12.350000] OVERFLOW lost=17 sat=0
+//   OVERFLOW:  [12.350000] WARN OVERFLOW lost=17 sat=0
 //   time = start of the first character (SOF stamp, seconds with microseconds); TX = our own transmitted frame (own_tx on every character);
-//   gap = idle time since the previous frame's end (EOF stamp) in ms, "-" for the first frame; ERR lists parity, framing, gap-violation, too-short,
-//   too-long and overflow-in-frame flags of the EOF.
+//   rsp = response time = SOF of the response - EOF of the request (hardware timestamps), only on a CRC-OK frame that follows a CRC-OK frame with the same address and the same function
+//   (or the function with bit 7 set = exception) within 1 s (200 ms when the bytes are identical, e.g. the echo answer of function 6/16); a frame is the response of at most one request. A heuristic:
+//   a master that retries a request cannot be told apart from a response beyond those rules. ERR lists parity, framing, gap-violation, too-short, too-long and overflow-in-frame flags of the EOF.
 #ifndef RTUTAP_FMT_H
 #define RTUTAP_FMT_H
 
@@ -18,6 +21,18 @@
 #define RT_FMT_LINE_MAX  1100u
 
 typedef void (*rt_emit_fn)(const char *line, void *ctx);
+
+// one finished frame (at its EOF), for the firmware logic that wants to judge frames without parsing text (self-test)
+typedef struct {
+  const uint8_t *data;               // the first min(len, RT_FMT_MAX_BYTES) bytes
+  unsigned len;                      // EOF count
+  unsigned eof_flags;                // docs/event_format.md: bit0 crc_ok, 1 parity, 2 framing, 3 gap violation, 4 too short, 5 too long, 6 overflow in frame
+  int crc_ok, own_all, own_any;
+  uint64_t sof_us, eof_us;
+  int has_rsp;
+  uint32_t rsp_us;                   // valid when has_rsp
+} rt_frame_info_t;
+typedef void (*rt_frame_fn)(const rt_frame_info_t *fi, void *ctx);
 
 typedef struct {
   rt_emit_fn emit;
@@ -30,6 +45,14 @@ typedef struct {
   uint8_t own_all, own_any;
   uint64_t sof_us, last_eof_us;
   int have_eof;
+  rt_frame_fn on_frame;              // optional, called after the frame line was emitted
+  void *frame_ctx;
+  // request / response pairing
+  int pair_valid;
+  uint8_t pair_addr, pair_fc;
+  unsigned pair_len;
+  uint32_t pair_hash;
+  uint64_t pair_eof_us;
   // statistics
   uint32_t events, frames, bad_crc, tx_frames, tx_done, overflow_events, lost_events, stream_errors, orphan_bytes;
   uint32_t last_tx_done_flags, last_tx_done_bytes;

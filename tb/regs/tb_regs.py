@@ -35,6 +35,10 @@ class Bench:
         d.ts.value = 0
         d.tx_state.value = 0
         d.tx_fifo_count.value = 0
+        d.sw_db.value = 0
+        d.mode_applied.value = 0
+        d.mode_pending.value = 0
+        d.btn_pressed.value = 0
         d.rst.value = 1 if do_reset else 0
         await FallingEdge(d.clk)
         cocotb.start_soon(self._mon())
@@ -181,6 +185,21 @@ async def status_register(dut):
     assert await bus.read(STATUS) == 1 << 20, "run mirror"
     await bus.write(CTRL, 0)
     assert await bus.read(STATUS) == 0
+    # hardware mode switch fields (Phase 7b, docs/registers.md): [22:21] debounced switch, [24:23] applied mode, [25] pending, [26] SW2 pressed
+    for v in range(4):
+        d.sw_db.value = v
+        assert await bus.read(STATUS) == v << 21, f"sw_db {v}: {await bus.read(STATUS):#x}"
+    d.sw_db.value = 0
+    for v in range(4):
+        d.mode_applied.value = v
+        assert await bus.read(STATUS) == v << 23, f"mode_applied {v}: {await bus.read(STATUS):#x}"
+    d.mode_applied.value = 0
+    d.mode_pending.value = 1
+    assert await bus.read(STATUS) == 1 << 25, "mode_pending"
+    d.mode_pending.value = 0
+    d.btn_pressed.value = 1
+    assert await bus.read(STATUS) == 1 << 26, "btn_pressed"
+    d.btn_pressed.value = 0
     # sticky overflow flag
     await FallingEdge(d.clk)
     d.ev_dropped.value = 1
@@ -208,13 +227,15 @@ async def status_register(dut):
         v = dict(ev_nonempty=random.getrandbits(1), line_low_long=random.getrandbits(1), bus_idle=random.getrandbits(1),
                  tx_overflow=random.getrandbits(1), tx_wr_rejected=random.getrandbits(1), tx_mode_rejected=random.getrandbits(1))
         st, cnt, run = random.randrange(8), random.randrange(257), random.getrandbits(1)
+        swd, mapp, pend, btn = random.randrange(4), random.randrange(4), random.getrandbits(1), random.getrandbits(1)
         for k, x in v.items():
             getattr(d, k).value = x
+        d.sw_db.value, d.mode_applied.value, d.mode_pending.value, d.btn_pressed.value = swd, mapp, pend, btn
         d.tx_state.value = st
         d.tx_fifo_count.value = cnt
         await bus.write(CTRL, run)
         want = (v["ev_nonempty"] | v["line_low_long"] << 2 | v["bus_idle"] << 3 | st << 4 | v["tx_overflow"] << 7 | v["tx_wr_rejected"] << 8
-                | v["tx_mode_rejected"] << 9 | cnt << 11 | run << 20)
+                | v["tx_mode_rejected"] << 9 | cnt << 11 | run << 20 | swd << 21 | mapp << 23 | pend << 25 | btn << 26)
         assert await bus.read(STATUS) == want, f"STATUS {await bus.read(STATUS):#x}, expected {want:#x}"
 
 
@@ -453,7 +474,7 @@ async def random_transactions(dut):
             if want is not None:
                 assert got == want, f"transaction {k}: read of register {idx} = {got:#x}, expected {want:#x}"
             if idx == STATUS:
-                assert got >> 21 == 0 and (got >> 20) & 1 == st["ctrl"] & 1 and (got >> 10) & 1 == 0, f"STATUS reserved bits {got:#x}"
+                assert got >> 27 == 0 and (got >> 20) & 1 == st["ctrl"] & 1 and (got >> 10) & 1 == 0, f"STATUS reserved bits {got:#x}"
 
 
 @cocotb.test()
