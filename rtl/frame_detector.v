@@ -108,6 +108,9 @@ module frame_detector #(
     // The counters see cnt_en and the cold-start clear one clock late (timing, Phase 4.1): they pause / resume one clock after the line changes. A tick16 that
     // falls in that clock is counted (or not) where it was not (or was) before: the gap count is still within +-1 counting unit of the true gap (ticks are >= 6 clocks apart).
     reg         cnt_en_q, cold_clr_q;
+    // ts_end (40 flops) is captured one clock after char_end (Phase 5 timing: the enable has a large fan-out); the stamp is up to one tick_us later,
+    // far inside the EOF timestamp tolerance (the char_end tick16 grid is up to 1/16 bit). The gap counters are cleared at char_end itself.
+    reg         ts_end_en;
     wire        ce_done = ce_pend & tick16 & (ce_n == 3'd1);
 
     wire ge35 = (l_o35 != 16'd0) ? (gus >= l_o35) : l_fixed ? (gus >= T35_FIXED_US) : (g16 >= t35_c);
@@ -156,6 +159,7 @@ module frame_detector #(
             in_frame <= 1'b0;
             quiet    <= 1'b0;
             cnt_en_q <= 1'b0;
+            ts_end_en <= 1'b0;
             cold_clr_q <= 1'b0;
             armed    <= 1'b0;
             ce_pend  <= 1'b0;
@@ -181,6 +185,8 @@ module frame_detector #(
             ovf      <= 1'b0;
         end else begin
             cnt_en_q   <= cnt_en;
+            ts_end_en  <= ce_done;
+            if (ts_end_en) ts_end <= ts;
             cold_clr_q <= cold & ~rxd_s;
 
             // configuration
@@ -215,7 +221,6 @@ module frame_detector #(
             if (ce_done) begin
                 g16    <= 11'd0;
                 gus    <= 16'd0;
-                ts_end <= ts;
             end else if (cold_clr_q) begin                   // cold start: the silence restarts whenever the line is low (busy implies it)
                 g16    <= 11'd0;
                 gus    <= 16'd0;

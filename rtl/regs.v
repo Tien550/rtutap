@@ -39,7 +39,7 @@ module regs #(
     output wire        tx_flush,
     // events
     input  wire [63:0] ev_head,
-    input  wire [8:0]  ev_count,
+    input  wire        ev_nonempty,
     input  wire [15:0] drop_count,
     input  wire        ev_dropped,
     output reg         ev_pop,
@@ -66,8 +66,9 @@ module regs #(
     // verilator lint_on UNUSEDSIGNAL
     reg  [31:0] wd_q;
     reg         rwait;
+    reg  [31:0] ev_hold;               // head word half captured in the setup cycle (BRAM output -> one 2:1 mux -> flops, not through the read mux)
 
-    wire        nonempty = (ev_count != 9'd0);
+    wire        nonempty = ev_nonempty;
     wire        flt      = ev_overflow | line_low_long | tx_overflow | tx_wr_rejected | tx_mode_rejected;
     wire [31:0] status   = {11'd0, run, tx_fifo_count, 1'b0, tx_mode_rejected, tx_wr_rejected, tx_overflow, tx_state, bus_idle,
                             line_low_long, ev_overflow, nonempty};
@@ -88,9 +89,7 @@ module regs #(
         | ({32{sel_q[2]}}  & {26'd0, irq_flt_en, irq_ev_en, echo_off, mode, run})
         | ({32{sel_q[4]}}  & {29'd0, line_cfg})
         | ({32{sel_q[7]}}  & status)
-        | ({32{sel_q[8]}}  & ev_head[31:0])
-        | ({32{sel_q[9]}}  & ev_head[63:32])
-        | ({32{sel_q[10]}} & {23'd0, ev_count})
+        | ({32{sel_q[8]}}  & ev_hold)
         | ({32{sel_q[11]}} & {16'd0, drop_count})
         | ({32{sel_q[14]}} & ts[31:0])
         | ({32{sel_q[15]}} & {24'd0, ts_hi_l});
@@ -98,14 +97,15 @@ module regs #(
     always @(posedge clk) begin
         wd_q <= wdata;
         if (rst) begin
-            we_q <= 16'd0;  sel_q <= 16'd0;  rwait <= 1'b0;  rdata <= 32'd0;  ev_pop <= 1'b0;
+            we_q <= 16'd0;  sel_q <= 16'd0;  rwait <= 1'b0;  rdata <= 32'd0;  ev_pop <= 1'b0;  ev_hold <= 32'd0;
             run <= 1'b0;  mode <= 2'd0;  echo_off <= 1'b0;  irq_ev_en <= 1'b0;  irq_flt_en <= 1'b0;
             baud_inc <= 32'd0;  line_cfg <= 3'd0;  t15_ovr <= 16'd0;  t35_ovr <= 16'd0;
             de_lead <= 8'd1;  de_tail <= 8'd0;
             ev_overflow <= 1'b0;  ts_hi_l <= 8'd0;
         end else begin
             we_q  <= we ? (16'd1 << addr) : 16'd0;
-            sel_q <= re ? ((16'd1 << addr) & {6'h3F, nonempty, nonempty, 8'hFF}) : 16'd0;     // EVENT_LO / HI read 0 when the FIFO is empty
+            sel_q <= re ? ((16'd1 << (addr & 4'd14)) & {6'h3F, 1'b0, nonempty, 8'hFF}) : 16'd0;   // EVENT_LO / HI share sel_q[8] (0 when the FIFO is empty); sel_q[9] unused
+            if (re) ev_hold <= addr[0] ? ev_head[63:32] : ev_head[31:0];
             rwait <= re;
             ev_pop <= re && addr == 4'd9 && nonempty;
             if (rwait) rdata <= rd_n;

@@ -87,3 +87,34 @@ Estimate in docs/phase5_plan.md §5 was ≈ 1365 LUT4 native; measured 1441, **+
 
 Three different paths limit the three seeds, i.e. the design is uniformly close to the limit rather than having one bad path: (a) clock-enable fan-out of counters whose enable is a comparison (`ce_done`, `tx_path` count), (b) BRAM clock-to-output feeding the AND-OR read mux in the same clock.
 Candidate fixes (each needs a decision because it reopens a finished module): register `ce_done` (char_end moves one clock, inside the existing quantization); precompute `tx_path`'s count flags; give EVENT_LO/HI one more wait state (a 32-bit hold register for the head word); none is applied yet.
+
+## Fallback: lower SYSCLK instead of more RTL optimization (user decision, 2026-10-25)
+
+**Sign-off rule (CLAUDE.md):** all 3 seeds meet 100 MHz post-routing and the minimum Fmax ≥ 105 MHz; once that holds, timing optimization stops.
+**If it cannot be met cheaply, run the AG32 at a lower system clock (e.g. 80 or 50 MHz) instead of optimizing the RTL further.** The RTL is `CLK_HZ`-parameterized (tests at 12 / 48 / 100 MHz; the 80 / 50 MHz cells are to be added if this fallback is used).
+
+What a lower SYSCLK changes — read from docs/ag32 and the SDK (`S` = `packages/framework-agrv_sdk/src`), nothing built or flashed:
+- **FPGA core and registers:** `CLK_HZ` register (CLK_HZ, offset 0x04) reports the real clock and the firmware computes `baud_inc` from it; `timestamp` derives the 1 µs tick from `CLK_HZ` exactly (Bresenham, any integer CLK_HZ ≥ 1 MHz, docs/timestamp.md); `baud_gen` needs `CLK_HZ ≥ 16·baud` plus margin (115200 baud: ≥ 1.84 MHz, fine). At 50 MHz one tick16 at 115200 baud is 27 clocks (more resolution than at 12 MHz, which is tested).
+- **UART0 (console / minimal Phase 7 link):** the baud divider is computed in software, `ibrd = pclk / baud / 16`, `fbrd` from the remainder, `pclk = SYS_GetSysClkFreq() / (SYS->PBUS_DIVIDER + 1)` [V] `S/system.c:12-28`, `S/uart.c:12-17`. So the baud rate follows automatically, the error depends on the divider: 115200 at 50 MHz (pclk = SYSCLK) gives ibrd 27 plus a 6-bit fraction (error well below 1 %); the highest rate is `pclk / 16`. **To check on hardware:** the actual `PBUS_DIVIDER` after boot (pclk may be below SYSCLK) and the highest working rate on the DAP-Link COM port (the minimal Phase 7 baud-rate experiment).
+- **USB (CDC, Phase 7):** the PHY clock is a separate PLL output forced to 60 MHz whenever `USB0` is used (`PLLCLK1`), independent of SYSCLK [V] `gen_vlog:1014-1025,1170-1177`. Whether the single PLL can produce both SYSCLK = 80 or 50 MHz and 60 MHz (VCO 600–1250 MHz, PFD 4–30 MHz from the 8 MHz crystal) is checked by the build tool (`gen_vlog` reports an infeasible combination): e.g. VCO 600 MHz gives 50 and 60 MHz, VCO 960 MHz gives 80 and 60 MHz — **[U], to be confirmed by a build** before relying on it. System.h states a 100 MHz maximum for this device family.
+- **CPU:** the RISC-V runs at SYSCLK, so firmware gets 20 – 50 % slower (the CPU only moves event words and commands); `UTIL_IdleMs` and timers follow `SYS_GetSysClkFreq()`. `BUSCLK` stays equal to SYSCLK, so no multicycle constraints are needed.
+- **Boot/flash path:** unaffected (ROM boot loader and DAP-Link do not depend on the user SYSCLK); the FPGA configuration address and the rest of the flash rules in CLAUDE.md are unchanged.
+- **Cost of the fallback:** a one-line change in the `.ve` (`SYSCLK 80`), a re-run of the native synthesis at the new constraint and the extra test cells; nothing in `rtl/` changes.
+
+## Phase 5, after the timing fixes (sign-off measurement)
+
+Changes since the first measurement: `frame_detector` captures `ts_end` from a registered strobe (one clock after char_end; the g16 / gus clear stays on `ce_done`: delaying it as well would have let `eof_cond` see the stale
+count for one clock after `armed` rises), `tx_path` keeps `nonempty` as a flag instead of comparing the 9-bit FIFO count, `event_fifo` exports a registered `nonempty` and compares nothing wide, `regs` captures the event head half into a 32-bit hold
+register in the setup cycle (EVENT_LO / HI share one read-mux source) and EVENT_COUNT is cut (register 0x28 reads 0; firmware uses STATUS.ev_nonempty). **Which of the two EVENT-read options was used:** the block RAM's built-in output register
+is *not* usable here: the flow's RAM mapping (`map/share/agm/common/brams_map_m9k.v`) hard-codes `PORT*_OUTREG("no")` for inferred memories, and using the primitive directly would need a vendor primitive in `rtl/` (forbidden by SPEC §3). So the 32-bit hold register was used;
+it adds no wait state (the head half is captured in cycle T from the RAM output through one 2:1 mux) and no LUTs (the 2:1 mux replaces the two read-mux sources).
+(A first run of this step was invalid and is discarded: a mask error in `regs.v` made the event data unobservable, the tool removed the FIFO, 915 LUT4 / 1 M9K. A synthesis result with the wrong block-RAM count is a red flag: `run_synth.ps1` output must show **3** M9K.)
+
+| | LUT4 | FF | Supra LUT / Reg | M9K | Post-routing Fmax, seeds 666 / 1 / 2 | min / typical |
+|---|---|---|---|---|---|---|
+| bridge + `rtutap_core` | **1356** (64.2 % of 2112; gate ≤ 1478, 122 left) | 922 | 1365 / 922 | 3 | **113.4 / 123.1 / 109.1 MHz** | **109.1 / 113.4** |
+
+**Timing sign-off (CLAUDE.md, user decision 2026-10-25): all 3 seeds meet 100 MHz post-routing and the minimum is ≥ 105 MHz → met (109.1 MHz). Timing optimization stops here.** The worst paths now: seed 666 `frame_detector.l_x[1]` → `quiet` (+1.18 ns), seed 2 `uart_rx.recv` → `tx_path.state[0]` (+0.83 ns).
+Placement noise between seeds is ±7 MHz; a future change that moves the minimum below 105 MHz triggers this check again (and then the lower-SYSCLK fallback above, not more RTL work).
+
+**Does the 1356 / 1441 figure include the Phase 7 AHB/APB wrapper?** Yes for the part that costs logic: the trial wraps the core in the *same reference `ahb2apb` bridge* the product will use (generic Yosys: 24 LUT4 / 113 FF; CLAUDE.md: bridge + register file 69 LUT4) plus a reset synchronizer (2 FF) and one wrapper register that exposes the pins (≈ 8 LUT4). The Phase 7 wrapper adds only wiring: APB → `we/re/addr/wdata` (about 3 LUT4, already in the trial), `irq` → `local_int[1:0]`, pin names in the `.ve`, `resetn` → `rst` synchronizer (already in the trial). **Estimate for the real Phase 7 wrapper: +0 … +10 LUT4 beyond the figure above**, i.e. ≈ 1356 – 1366 LUT4 (64 – 65 %), still ≥ 110 under the gate. The USB CDC / UART link logic is firmware, not FPGA logic.

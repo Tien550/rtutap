@@ -20,7 +20,7 @@ except that DE_TIMING then holds lead 0 (firmware writes DE_TIMING anyway).
 | 0x1C | STATUS | RO, `[1]` W1C | `[0] ev_nonempty` (events in the FIFO), `[1] ev_overflow` (sticky: an event was dropped; **write 1 to clear**), `[2] line_low_long` (live; the line has been low ≥ t3.5: check A/B polarity / bias), `[3] bus_idle` (docs/frame_detector.md), `[6:4] tx_state` (0 idle, 1 waiting for the bus, 2 lead, 3 sending, 4 tail, 5/6 reporting), `[7] tx_overflow`, `[8] tx_wr_rejected`, `[9] tx_mode_rejected` (TX status, cleared by TX_CTRL.flush / the end of the frame), `[10]` 0, `[19:11] tx_fifo_count` (0 … 256), `[20] run` (mirror of CTRL.run), `[31:21]` 0 | 0 |
 | 0x20 | EVENT_LO | RO | `[31:0]` of the head event; no side effect. Reads 0 when the FIFO is empty | 0 |
 | 0x24 | EVENT_HI | RO | `[63:32]` of the head event; **the read removes the event from the FIFO**. Empty FIFO: reads 0 (type 0 = invalid) and removes nothing | 0 |
-| 0x28 | EVENT_COUNT | RO | `[8:0]` events in the FIFO (0 … 256) | 0 |
+| 0x28 | – | reserved | reads 0 (EVENT_COUNT was cut for LUT budget, 2026-10-25; use `STATUS.ev_nonempty`) | 0 |
 | 0x2C | DROP_COUNT | RO, write clears | `[15:0]` events dropped since cleared, **saturating at 65535**; any write clears | 0 |
 | 0x30 | TX_FIFO | WO | `[7:0]` one byte appended to the TX FIFO per write (rejected while a frame is pending: STATUS.tx_wr_rejected) | – |
 | 0x34 | TX_CTRL | WO pulses | `[0] send` (start the frame in the TX FIFO), `[1] append_crc` (sampled with `send`), `[2] abort` (works in every tx_path state, docs/tx_path.md §6), `[3] flush` (empty the TX FIFO and clear the TX status flags; idle only). Each is a one-clock pulse | – |
@@ -38,7 +38,8 @@ except that DE_TIMING then holds lead 0 (firmware writes DE_TIMING anyway).
 Signals: `addr[3:0]` (= offset / 4), `wdata`, `we`, `re`, `rdata`, `ready`. One transaction at a time.
 - **Write:** `we` with `addr` and `wdata` valid in one clock (cycle T). The value is registered; it takes effect in T+2 (decode and data are registered first). `ready` stays 1.
 - **Read:** `re` with `addr` valid in one clock (cycle T). `ready` is low in T+1; `rdata` is valid and held from T+2 (the first clock where `ready` is 1 again) until the next read completes.
-  EVENT_HI: the pop pulse is issued in T+1, after `rdata` has captured the head; the next head is valid from T+3, so a read that starts at T+2 or later (the earliest a master can start after `ready`) sees the new head.
+  EVENT_LO/HI: the head word half is captured into a 32-bit hold register in cycle T itself (block-RAM output → one 2:1 mux → flops, so the RAM output does not go through the read mux); EVENT_HI issues the pop pulse in T+1.
+  The next head is valid from T+3, so **a new read must start at T+3 or later** (the APB protocol guarantees it: the next setup phase follows the completion cycle T+2).
 - **APB (Phase 7 wrapper):** setup phase (`psel & !penable`) = T: `we = pwrite`, `re = !pwrite`, `addr = paddr[5:2]`; `pready = ready`, `prdata = rdata`. A read is setup (T) + one wait state (T+1,
   `pready` low) + completion (T+2): 3 APB clocks (30 ns at 100 MHz); a write is setup + access (2 clocks). The registered read data therefore costs exactly one wait state and needs no change of the APB
   protocol; the AHB side stalls through `hreadyout` of the reference `ahb2apb` bridge (which already supports `pready`). Measured/checked on the real board in Phase 7 (OPEN_QUESTIONS A-series: the window's access latency).
@@ -47,7 +48,7 @@ Signals: `addr[3:0]` (= offset / 4), `wdata`, `we`, `re`, `rdata`, `ready`. One 
 
 - **Start:** with `run = 0` write BAUD_CFG, LINE_CFG, TIMING, DE_TIMING; then write CTRL (`run = 1`, mode, echo_off, interrupt enables). While `run = 0` the detector, `tx_path`, UART and FIFOs are in reset and `bus_idle` is 0; the
   cold-start t3.5 of silence (docs/frame_detector.md) is measured with the configuration just written, after `run` rises. To change the baud or the line format: `run = 0`, write, `run = 1` (events in the FIFO are cleared).
-- **Read an event:** `lo = EVENT_LO; hi = EVENT_HI` (the HI read pops). Check `ev_nonempty` / `irq[0]` first; an empty FIFO reads 0 (type 0).
+- **Read an event:** `lo = EVENT_LO; hi = EVENT_HI` (the HI read pops). Check `STATUS.ev_nonempty` / `irq[0]` first; an empty FIFO reads 0 (type 0). Read EVENT_LO before EVENT_HI (HI pops).
 - **Send a frame (ADAPTER):** write the bytes to TX_FIFO, write TX_CTRL `send | append_crc`; the result is a TX_DONE event (flags: docs/event_format.md). `abort` cancels in any state.
 - **Timestamp:** `lo = TS_LO; hi = TS_HI`.
 

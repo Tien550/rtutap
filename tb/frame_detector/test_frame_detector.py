@@ -109,8 +109,8 @@ MUTANTS = [
     # gap counting
     _mc("counters_run_while_line_low", "wire        cnt_en = (armed | cold) & rxd_s & ~busy;", "wire        cnt_en = (armed | cold) & ~busy;"),
     _mc("counters_run_while_receiving", "wire        cnt_en = (armed | cold) & rxd_s & ~busy;", "wire        cnt_en = (armed | cold) & rxd_s;"),
-    _m("counters_not_restarted_at_char_end", ("g16    <= 11'd0;\n                gus    <= 16'd0;\n                ts_end <= ts;",
-                                              "g16    <= g16;\n                gus    <= gus;\n                ts_end <= ts;")),
+    _m("counters_not_restarted_at_char_end", ("if (ce_done) begin\n                g16    <= 11'd0;\n                gus    <= 16'd0;",
+                                              "if (ce_done) begin\n                g16    <= g16;\n                gus    <= gus;")),
     _mc("start_edge_clears_counters", "own_l    <= own_tx;", "own_l    <= own_tx;\n                g16 <= 11'd0;\n                gus <= 16'd0;"),
     _mc("violation_ignores_armed", "viol_l   <= in_frame & armed & gt15;", "viol_l   <= in_frame & gt15;"),
     _mc("eof_ignores_armed", "wire eof_cond = in_frame & armed & ge35", "wire eof_cond = in_frame & ge35"),

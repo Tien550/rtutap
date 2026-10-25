@@ -104,12 +104,12 @@ module rtutap_core #(
     wire [63:0] in_word = ({64{det_v}} & det_word) | ({64{tx_v}} & tx_word) | ({64{roll_v}} & roll_word);
 
     wire [63:0] ev_head;
-    wire [8:0]  ev_count;
+    wire        ev_nonempty;
     wire [15:0] drop_count;
 
     event_fifo u_evf (
         .clk(clk), .rst(core_rst), .in_v(in_v), .in_word(in_word), .ts(ts), .pop(ev_pop), .drop_clr(drop_clr),
-        .head(ev_head), .count(ev_count), .dropped(ev_dropped), .drop_count(drop_count)
+        .head(ev_head), .nonempty(ev_nonempty), .dropped(ev_dropped), .drop_count(drop_count)
     );
 
     // ---- register block --------------------------------------------------------------------------------------------------------
@@ -119,7 +119,7 @@ module rtutap_core #(
         .run(run), .mode(ctrl_mode), .echo_off(echo_off), .baud_inc(baud_inc), .line_cfg(line_cfg),
         .t15_ovr(t15_ovr), .t35_ovr(t35_ovr), .de_lead(de_lead), .de_tail(de_tail),
         .tx_wr_en(tx_wr_en), .tx_wr_data(tx_wr_data), .tx_send(tx_send), .tx_append(tx_append), .tx_abort(tx_abort), .tx_flush(tx_flush),
-        .ev_head(ev_head), .ev_count(ev_count), .drop_count(drop_count), .ev_dropped(ev_dropped), .ev_pop(ev_pop), .drop_clr(drop_clr),
+        .ev_head(ev_head), .ev_nonempty(ev_nonempty), .drop_count(drop_count), .ev_dropped(ev_dropped), .ev_pop(ev_pop), .drop_clr(drop_clr),
         .ts(ts), .line_low_long(line_low), .bus_idle(bus_idle), .tx_state(tx_state), .tx_overflow(tx_ovf), .tx_wr_rejected(tx_wrrej),
         .tx_mode_rejected(tx_moderej), .tx_fifo_count(tx_count), .irq(irq)
     );

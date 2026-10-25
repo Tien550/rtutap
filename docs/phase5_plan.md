@@ -87,7 +87,7 @@ Starting point (docs/synth_native.md, Phase 4.1 re-measure pending): the Phase 1
 
 Margin to the 1478 gate: ≈ 110 LUT4 (placement and the 64 % → real-flow inflation are not modelled). **What to cut first if the measurement is over 1478:** (1) config read-back of BAUD/TIMING/DE_TIMING (−40), (2) DROP_COUNT 32 → 16 bits (−17), (3) merge leg for OVERFLOW timestamp (stamp at the pop of the marker instead of at emission, needs your OK as it changes event_format) (−40), (4) `EVENT_COUNT` 9-bit read (−5), (5) TS_HI latch (firmware reads TS_LO twice) (−8 FF). None of the cuts touches bus safety. Note: the generic `rtutap_core` number (`make synth`) will cross the 1000 early-warning line (expected ≈ 1300, hard limit 1500); I will report it as required, the real-flow 70 % gate is the one that decides.
 
-Timing (Phase 7 gate ≥ 110 MHz, now measured after every phase): registered push, registered one-hot selects, registered read data, BRAM outputs used as source flops; the Phase 4.1 fix already took `rxd_s`/`cnt_en` off the detector's critical path. Measure with 3 seeds as in 4.1.
+Timing (sign-off: all 3 seeds ≥ 100 MHz and min ≥ 105 MHz, CLAUDE.md; measured after every phase): registered push, registered one-hot selects, registered read data, BRAM outputs used as source flops; the Phase 4.1 fix already took `rxd_s`/`cnt_en` off the detector's critical path. Measure with 3 seeds as in 4.1.
 
 ## 6. Tests, mutants, gates
 

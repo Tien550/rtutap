@@ -104,7 +104,8 @@ module tx_path (
     wire        tx_busy, tx_in_ready, char_done, lead_done, de_core;
     wire [15:0] crc_value;
     wire        uart_rst = rst | ~tx_ok;
-    wire        full     = (cnt == FIFO_DEPTH);
+    reg         nonempty;            // cnt != 0, kept as a flag (Phase 5 timing: no 9-bit compare in front of the frame-start enables)
+    wire        full     = (cnt == FIFO_DEPTH);   // cnt never exceeds FIFO_DEPTH: only cnt[8] is a real input after synthesis
 
     wire        data_ph   = (ph == 2'd0);
     wire [8:0]  ri_n      = ri + 9'd1;
@@ -162,7 +163,7 @@ module tx_path (
 
     always @(posedge clk) begin
         if (rst) begin
-            wp <= 8'd0;  cnt <= 9'd0;  ri <= 9'd0;  len <= 9'd0;
+            wp <= 8'd0;  cnt <= 9'd0;  ri <= 9'd0;  len <= 9'd0;  nonempty <= 1'b0;
             state <= S_IDLE;
             append <= 1'b0;  ph <= 2'd0;  last <= 1'b0;  abort_p <= 1'b0;  trunc <= 1'b0;
             f_coll <= 1'b0;  f_echo <= 1'b0;  f_back <= 1'b0;
@@ -182,10 +183,11 @@ module tx_path (
                 else begin
                     wp  <= wp + 8'd1;
                     cnt <= cnt + 9'd1;
+                    nonempty <= 1'b1;
                 end
             end
             if (cmd_flush && state == S_IDLE) begin
-                wp <= 8'd0;  cnt <= 9'd0;
+                wp <= 8'd0;  cnt <= 9'd0;  nonempty <= 1'b0;
                 st_overflow <= 1'b0;  st_wr_rejected <= 1'b0;  st_mode_rejected <= 1'b0;
             end
 
@@ -211,7 +213,7 @@ module tx_path (
                     if (cmd_send) begin
                         if (!tx_ok) begin
                             st_mode_rejected <= 1'b1;
-                        end else if (cnt == 9'd0 || st_overflow) begin   // refused: a truncated frame on the bus is worse than none
+                        end else if (!nonempty || st_overflow) begin   // refused: a truncated frame on the bus is worse than none
                             trunc   <= 1'b1;
                             done_ts <= ts;
                             state   <= S_DONE;
@@ -270,7 +272,7 @@ module tx_path (
                 end
                 S_HOLD: begin                                       // the event is out: the frame is consumed
                     if (!done_pend) begin
-                        wp <= 8'd0;  cnt <= 9'd0;
+                        wp <= 8'd0;  cnt <= 9'd0;  nonempty <= 1'b0;
                         st_overflow <= 1'b0;  st_wr_rejected <= 1'b0;  st_mode_rejected <= 1'b0;
                         abort_p <= 1'b0;  trunc <= 1'b0;  last <= 1'b0;
                         f_coll <= 1'b0;  f_echo <= 1'b0;  f_back <= 1'b0;
