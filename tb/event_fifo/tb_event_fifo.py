@@ -286,10 +286,15 @@ async def stress_against_model(dut):
     b = await new_bench(dut)
     n = 3000 if SMOKE else 40000
     phases = [(0.9, 0.05), (0.3, 0.6), (0.5, 0.5), (1.0, 0.0), (0.2, 0.9), (0.95, 0.12), (0.6, 0.2)]
-    k = 0
+    k, ph = 0, 0
+    forced = [(0.9, 0.05, 450), (1.0, 0.0, 300), (0.2, 0.9, 700)]        # fill, burst at full, drain past empty: the coverage never depends on the dice
     while k < n:
-        p_push, p_pop = random.choice(phases)
-        for _ in range(random.randrange(200, 1500)):
+        if ph < len(forced):
+            p_push, p_pop, length = forced[ph]
+        else:
+            (p_push, p_pop), length = random.choice(phases), random.randrange(200, 1500)
+        ph += 1
+        for _ in range(length):
             await b.cycle(in_v=int(random.random() < p_push), in_word=ev(k) if random.random() < 0.97 else random.getrandbits(64),
                           pop=int(random.random() < p_pop), clr=int(random.random() < 0.002), ts=random.getrandbits(40), what=f"cycle {k}")
             k += 1

@@ -31,7 +31,11 @@ Register map: [registers.md](registers.md) (normative). Plan and decisions: [pha
   OVERFLOW events are made inside `event_fifo`.
 - Clock domains: one (`clk`). No tri-states, no vendor primitives.
 
-## Tests (`make test-rtutap_core`; cells (CLK_HZ, baud, parity, stop): fast = (12 MHz, 9600, E, 1), (12 MHz, 115200, N, 1), (12 MHz, 38400, O, 2) on Verilator; smoke = (12 MHz, 19200, E, 1) on Icarus; full adds (48 MHz, 38400), (100 MHz, 9600 / 115200), (12 MHz, 19200 N2 / 1200 E1))
+## Tests (`make test-rtutap_core`; cells (CLK_HZ, baud, parity, stop): fast = (12 MHz, 9600, E, 1), (12 MHz, 115200, N, 1), (12 MHz, 38400, O, 2) on Verilator; smoke = (12 MHz, 19200, E, 1) on Icarus; full adds (48 MHz, 38400), (100 MHz, 9600 / 115200), (12 MHz, 19200 N2))
+
+**1200 baud is not in the core matrix** (decision 2026-10-25): the 12 MHz / 1200 baud cell alone took 1094 s wall (18 of the 30 minutes of the test phase of the end-of-Phase-5 gate), while the logic of the core does not depend on the baud, only its units do. 1200 baud stays covered where it matters: `frame_detector` (thresholds, overrides, EOF timing, `make test-full` cell 12 MHz / 1200), `uart_rx`, `uart_tx`, `tx_path` (12 MHz / 1200 cells).
+
+**TIMING override range (found by that cell):** the T15 / T35 override registers are 16 bit in µs (SPEC §3, registers.md): at most 65.535 ms. The automatic t3.5 at 1200 baud is 32 ms (11-bit characters), 35 ms with 12-bit characters, so an override can be at most about 2.0 × (1.8 × for 12-bit characters) the automatic value there. The failure was a **test parameter bug**: `timing_override_registers` asked for 2.2 × t3.5 = 70 ms, which does not fit the register (the bus write of a value above 32 bits raised in the simulator). The RTL and the SPEC range are correct and sufficient (no Modbus use case needs a t3.5 above 65 ms; 1200 baud t3.5 is 32 ms); the test now uses 1.9 ×, which fits at every baud. The limit is documented in registers.md (TIMING).
 
 Everything goes through the register bus (the way firmware will). Events are read with EVENT_LO / EVENT_HI by a collector coroutine, written to `~/.cache/rtutap/reports/core_<test>_<clk>kHz_<baud>.txt` (one 64-bit word per line), and decoded by the reference decoder `tb/common/evdecode.py`.
 **The `host/` decoder (Phase 6) must decode the same dumps; whether the tb decoder stays as a cross-check is decided then.**

@@ -115,7 +115,8 @@ plus 19200 / 38400 / 115200 at all three clocks (11 cells), the volume cell (12 
 | `make mutate-auto_de` (25 mutants) / `mutate-tx_path` (81) | 110 s / 511 s wall (inside the full run) |
 | **End of Phase 5**: `make test-full` tests (196 tests incl. event_fifo, regs, rtutap_core; the 12 MHz / 1200 baud core cell alone 1094 s) | 1807 s = 30 min |
 | **End of Phase 5**: `make mutate` (all 11 modules, 8 + 39 + 42 + 66 mutants more than Phase 4) | 1625 s = 27 min (frame_detector 1096 s and rtutap_core 1122 s run in parallel) |
-| **Phase 5 gate in total** | **≈ 57 min against the 35 min budget: reported to the user before any trimming** |
+| **Phase 5 gate in total (first, split measurement)** | ≈ 57 min against the 35 min budget: reported to the user before any trimming |
+| **End-of-Phase-5 baseline, one `make test-full` end to end (1200-baud cell removed from the core matrix)** | **3321 s = 55 min 21 s**: 196 tests (prove-de, 195 pytest) 1647 s = 27.5 min, then `make mutate` 1653 s = 27.5 min (frame_detector 1134 s and rtutap_core 1149 s are the longest, 11 modules, 8 + 25 + 5 + 20 + 21 + 42 + 66 + 39 + 83 + 13 + 10 + 101 = 433 mutants all caught). Still above the 35 min budget: the cost is the mutation of the two biggest benches and the full cells of frame_detector; the user decides about trimming |
 
 Where the time goes: the simulator runs 10 ms (100 MHz) … 100 ms (12 MHz) of simulated time per wall second, and a 1200-baud t3.5 alone is 32 ms. The exhaustive sweeps (all 6
 parity/stop combos, all override cases, 1/3-unit steps plus clock-by-clock plus random probes) therefore run in the 12 MHz cells from 9600 baud up; the 1200-baud and 48 / 100 MHz cells run one

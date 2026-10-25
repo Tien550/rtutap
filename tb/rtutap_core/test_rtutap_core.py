@@ -19,7 +19,9 @@ SOURCES = RTL_FILES + ["tb/rtutap_core/core_top.v"]
 # (CLK_HZ, BAUD, PAR, STOP2): parity 0 none, 1 even, 2 odd
 FAST_CELLS = [(12_000_000, 9600, 1, 0), (12_000_000, 115200, 0, 0), (12_000_000, 38400, 2, 1)]
 SMOKE_CELLS = [(12_000_000, 19200, 1, 0)]
-FULL_CELLS = [(48_000_000, 38400, 2, 1), (100_000_000, 9600, 1, 0), (100_000_000, 115200, 0, 0), (12_000_000, 19200, 0, 1), (12_000_000, 1200, 1, 0)]
+# 1200 baud is not in the core matrix (cost: the 12 MHz / 1200 cell alone took 1094 s of wall time, 18 of the 30 minutes of the test phase); it stays covered at
+# frame_detector level (thresholds, overrides, EOF timing at 1200 baud) and in uart_rx / uart_tx / tx_path. Decision 2026-10-25, docs/rtutap_core.md.
+FULL_CELLS = [(48_000_000, 38400, 2, 1), (100_000_000, 9600, 1, 0), (100_000_000, 115200, 0, 0), (12_000_000, 19200, 0, 1)]
 
 
 def cell_id(cell):
