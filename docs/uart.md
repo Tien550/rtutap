@@ -21,6 +21,10 @@ Source: `rtl/baud_gen.v`, `rtl/uart_rx.v`, `rtl/uart_tx.v`. Tests: `tb/baud_gen/
 - After a framing error the next character is only found after the line returned high (a low stop bit directly
   followed by a start bit loses that start).
 - The input synchronizer is not reset (see the comment in `uart_rx.v`).
+- `rxd_s` (added in Phase 3): the synchronizer's second flop, i.e. exactly `rxd` delayed by two clocks, as an output: the
+  one synchronized copy of the line. `frame_detector` uses it to pause its silence timers while the line is low and for
+  `line_low_long` / `bus_idle`. Test `rxd_s_is_rxd_delayed_two_clocks` (also while `rst` is high and for 1-clock pulses);
+  mutants `rxd_s_one_clock_late`, `rxd_s_three_clocks_late`, `rxd_s_inverted`.
 
 ## uart_tx behaviour
 
@@ -74,20 +78,25 @@ the loopback's `in_ready` / `busy` waits), so a bad RTL fails the test instead o
 | `reset_keeps_phase` | all 5 tests |
 | `reset_leaves_tick` | reset_clears_phase |
 
-### uart_rx: 10/10 caught
+### uart_rx: 13/13 caught (10 original + 3 for `rxd_s`, added in Phase 3; 13 tests)
 
 | Mutant | Caught by |
 |---|---|
 | `single_sample_vote` | spike_on_sample_points |
-| `synchronizer_reset_to_1` | rxd_low_through_reset |
+| `synchronizer_reset_to_1` | rxd_low_through_reset, rxd_s_is_rxd_delayed_two_clocks |
 | `start_edge_inside_character` | random_bytes_all_combos, back_to_back, remote_offset_2p5_percent, glitch_on_idle_rejected, spike_on_sample_points, rxd_low_through_reset, power_up_without_reset |
-| `level_triggered_start` | spike_on_sample_points, break_condition, rxd_low_through_reset, power_up_without_reset |
+| `level_triggered_start` | break_condition, rxd_low_through_reset, power_up_without_reset |
 | `parity_sense_swapped` | all 12 tests |
 | `second_stop_bit_unchecked` | framing_error_stop_low |
 | `false_start_accepted` | glitch_on_idle_rejected, spike_on_sample_points |
 | `parity_err_set_on_break` | break_condition |
 | `data_msb_first` | all 12 tests |
 | `framing_err_never_reported` | framing_error_stop_low, break_condition |
+| `rxd_s_one_clock_late` | rxd_s_is_rxd_delayed_two_clocks |
+| `rxd_s_three_clocks_late` | rxd_s_is_rxd_delayed_two_clocks |
+| `rxd_s_inverted` | rxd_s_is_rxd_delayed_two_clocks |
+
+`make mutate-uart_rx` now takes about 85 s wall (13 mutants, 4 in parallel; it took 160 s for 11 when the mutants ran one after the other).
 
 ### uart_tx: 10/10 caught
 

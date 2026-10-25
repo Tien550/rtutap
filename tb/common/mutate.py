@@ -16,9 +16,17 @@ $RTUTAP_CACHE/reports/<module>_mutation.md and is copied into docs/ by hand when
 import multiprocessing
 import os
 import signal
+import time
+import warnings
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 
 from common.simrun import CACHE, REPO, run_cocotb
+
+# Mutants run in parallel from a thread pool and each one forks a watchdog-supervised child. The children only start a
+# simulator build/run (subprocesses) and never touch state of the other threads, so Python 3.12+'s generic
+# "multi-threaded fork" warning is noise here.
+warnings.filterwarnings("ignore", message=".*multi-threaded, use of fork.*", category=DeprecationWarning)
 
 # Mutated builds must not touch the real reports (some testbenches write measurements): they get a scratch cache dir.
 SCRATCH_CACHE = CACHE / "mutants" / "scratch"
@@ -90,13 +98,22 @@ def _apply(text, edits, what):
     return text
 
 
-def check_mutants(*, module, files, mutants, run, report=None):
+def check_mutants(*, module, files, mutants, run, report=None, workers=None, profiles=()):
     """Run the baseline and every mutant. `files`: every RTL file the testbench builds (repo-relative paths);
     `run(overrides, tag)` builds the testbench with {rtl_path: replacement_path} substituted and returns
-    (failed test names, all test names)."""
+    (failed test names, all test names).
+
+    A mutant is (name, rtl_path, edits) or (name, rtl_path, edits, profile). A profile selects a targeted fast subset
+    (cell and tests) for that mutant: `run(overrides, tag, profile)` is then called, and the baseline is run once per
+    profile in `profiles` so that every profile is proven to pass on the unmodified RTL.
+
+    Mutants run `workers` at a time (default $RTUTAP_MUT_WORKERS or 4); each has its own build directory (its tag).
+    The report ends with the wall-clock time of the whole check."""
     names = [m[0] for m in mutants]
     assert len(set(names)) == len(names)
     work = CACHE / "mutants" / module
+    workers = workers or int(os.environ.get("RTUTAP_MUT_WORKERS", "4"))
+    t_start = time.monotonic()
 
     def materialize(name, per_file):
         d = work / name
@@ -108,19 +125,30 @@ def check_mutants(*, module, files, mutants, run, report=None):
             out[f] = str(d / f.replace("/", "_"))
         return out
 
-    failed, ran = run(materialize("baseline", {f: None for f in files}), "baseline")
-    assert not failed, f"{module}: the unmodified RTL fails through the mutation path: {failed}"
+    baseline_dir = materialize("baseline", {f: None for f in files})
+    for prof in (list(profiles) or [None]):
+        failed, ran = run(baseline_dir, "baseline" + (f"_{prof}" if prof else ""), *([prof] if prof else []))
+        assert not failed, f"{module}: the unmodified RTL fails through the mutation path{f' (profile {prof})' if prof else ''}: {failed}"
 
+    def one(m):
+        name, f, edits, *rest = m
+        prof = rest[0] if rest else None
+        failed, ran = run(materialize(name, {f: edits}), name, *([prof] if prof else []))
+        return name, failed, ran
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(one, mutants))          # keeps the order of `mutants`; a harness error re-raises here
     rows, escaped = [], []
-    for name, f, edits in mutants:
-        failed, ran = run(materialize(name, {f: edits}), name)
+    for name, failed, ran in results:
         if failed:
             rows.append((name, "all %d tests" % len(ran) if len(failed) == len(ran) else ", ".join(failed)))
         else:
             escaped.append(name)
             rows.append((name, "**SURVIVED**"))
     caught = len(mutants) - len(escaped)
-    summary = f"mutation {module}: {caught}/{len(mutants)} caught" + (f", SURVIVED: {', '.join(escaped)}" if escaped else "")
+    elapsed = time.monotonic() - t_start
+    summary = (f"mutation {module}: {caught}/{len(mutants)} caught" + (f", SURVIVED: {', '.join(escaped)}" if escaped else "")
+               + f" (wall {elapsed:.0f} s, {workers} workers)")
     table = ["| Mutant | Caught by |", "|---|---|"] + [f"| `{n}` | {c} |" for n, c in rows]
     out = CACHE / "reports"
     out.mkdir(parents=True, exist_ok=True)

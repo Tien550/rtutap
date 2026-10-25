@@ -18,7 +18,8 @@ module uart_loop_top #(
     output wire        rx_framing_err,
     output wire        rx_brk,
     output wire        rx_start_edge,
-    output wire        rx_busy
+    output wire        rx_busy,
+    output wire        rx_rxd_s
 );
     wire tick16;
     wire txd;
@@ -39,6 +40,7 @@ module uart_loop_top #(
     uart_rx u_rx (
         .clk(clk), .rst(rst), .tick16(tick16), .rxd(txd), .line_cfg(line_cfg),
         .start_edge(rx_start_edge), .valid(rx_valid), .data(rx_data),
-        .parity_err(rx_parity_err), .framing_err(rx_framing_err), .brk(rx_brk), .busy(rx_busy)
+        .parity_err(rx_parity_err), .framing_err(rx_framing_err), .brk(rx_brk), .busy(rx_busy),
+        .rxd_s(rx_rxd_s)
     );
 endmodule

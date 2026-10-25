@@ -31,6 +31,9 @@ MUTANTS = [
     ("parity_err_set_on_break",      "(pbit != exp_par) & ~brk_n;", "(pbit != exp_par);"),
     ("data_msb_first",               "sh <= {vote, sh[7:1]};", "sh <= {sh[6:0], vote};"),
     ("framing_err_never_reported",   "framing_err <= frm_n;", "framing_err <= 1'b0;"),
+    ("rxd_s_one_clock_late",         "assign rxd_s = rx_s2;", "assign rxd_s = rx_s1;"),
+    ("rxd_s_three_clocks_late",      "assign rxd_s = rx_s2;", "assign rxd_s = rx_q;"),
+    ("rxd_s_inverted",               "assign rxd_s = rx_s2;", "assign rxd_s = ~rx_s2;"),
 ]
 
 

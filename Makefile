@@ -37,7 +37,15 @@ LINT_SRC := $(RTL_SRC) $(wildcard tb/*/*.v)
 export WAVES
 
 # pytest-xdist (if installed): every test cell has its own sim build dir (tag), so cells run in parallel safely.
-XDIST := $(shell $(PY) -c 'import xdist' 2>/dev/null && echo "-n auto")
+# Parallelism is capped by memory, not only by cores: a Verilator build (g++) needs several hundred MB and WSL has ~7.5 GB
+# (an unlimited `-n auto` on 12 cores was suspected when the WSL VM stopped during `make test-full`, perhaps a power loss).
+# Measured: ~100 MB per test worker (peak 1.4 GB with 6), ~300 MB per Verilator build (peak 3.7 GB with 12 builds).
+# JOBS = test workers, MUT_JOBS = modules whose mutation checks run at the same time (each runs RTUTAP_MUT_WORKERS mutants in
+# parallel, default 4; frame_detector asks for 6).
+JOBS     ?= 10
+MUT_JOBS ?= 3
+XDIST     := $(shell $(PY) -c 'import xdist' 2>/dev/null && echo "-n $(JOBS)")
+MUT_XDIST := $(shell $(PY) -c 'import xdist' 2>/dev/null && echo "-n $(MUT_JOBS)")
 
 .PHONY: help check lint test test-full test-rtl test-host mutate synth clean
 
@@ -66,10 +74,10 @@ test-full: test-host
 
 # Mutation checks live in tests marked `mutation` (one per module, tb/<module>/test_<module>.py).
 mutate:
-	cd tb && $(PY) -m pytest -q -p no:cacheprovider $(XDIST) -m mutation
+	cd tb && $(PY) -m pytest -q -p no:cacheprovider $(MUT_XDIST) -m mutation
 
 mutate-%:
-	@if [ -d tb/$* ]; then cd tb && $(PY) -m pytest -q -p no:cacheprovider $(XDIST) -m mutation $*; \
+	@if [ -d tb/$* ]; then cd tb && $(PY) -m pytest -q -p no:cacheprovider $(MUT_XDIST) -m mutation $*; \
 	else echo "mutate-$*: no tb/$*"; exit 2; fi
 
 test-host:

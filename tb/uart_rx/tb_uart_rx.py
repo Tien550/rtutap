@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 import cocotb
-from cocotb.triggers import ClockCycles, Timer
+from cocotb.triggers import ClockCycles, FallingEdge, Timer
 
 from rxlib import (
     CLK_HZ, COMBOS, MODE, ONLY_BAUD, SMOKE, PAR_EVEN, PAR_NONE, PAR_ODD, PERIOD_PS, Bench, cfg_word, char_bits, char_levels,
@@ -251,6 +251,24 @@ async def rxd_low_through_reset(dut):
         b.clear()
         await b.play(b.stream([char_levels(byte, par, stop2)], b.bit_ps, 0))
         b.expect("byte after second reset", [(byte, 0, 0, 0)])
+
+
+@cocotb.test()
+async def rxd_s_is_rxd_delayed_two_clocks(dut):
+    """rxd_s is exactly rxd after two clock edges (the synchronizer output), also while rst is high and for 1-clock pulses."""
+    b = await new_bench(dut)
+    b.set_line(115200, PAR_NONE, 0)
+    prev = int(dut.rxd.value)           # rxd as read at the previous falling edge = the value the last rising edge sampled
+    for n in range(3000):
+        await FallingEdge(dut.clk)      # settled; rxd changes only here, so it is stable at every rising edge
+        # rxd written at falling edge n-2 was sampled by rising edge n-1 (rx_s1) and moved on by rising edge n (rx_s2)
+        if n >= 4:
+            assert int(dut.rxd_s.value) == prev, f"clock {n}: rxd_s={int(dut.rxd_s.value)}, rxd two edges ago={prev}"
+        prev = int(dut.rxd.value)
+        dut.rxd.value = random.choice((0, 1)) if n % 7 else 1 - int(dut.rxd.value)   # includes isolated 1-clock pulses
+        dut.rst.value = 1 if 1500 <= n < 1520 else 0
+    dut.rxd.value = 1
+    dut.rst.value = 0
 
 
 REPO = Path(__file__).resolve().parents[2]

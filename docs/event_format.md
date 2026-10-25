@@ -73,9 +73,23 @@ reported as SOF / BYTE… / EOF (flags own_tx on the BYTEs) followed by TX_DONE.
   Response time = response SOF − request EOF.
 
 Implementation note (informative): the frame detector sees the end of the frame only t3.5 later, so it keeps the
-last character's start-bit timestamp and adds `char_bits × bit_time` (from LINE_CFG/BAUD_CFG). The EOF event is
-emitted at the t3.5 expiry (or when the next character arrives), always *before* the next SOF, and carries the
-earlier timestamp.
+timestamp of the end of the last character. It latches the µs counter at `char_end`: the 7th tick16 after the centre of
+the character's last stop bit (the stop bit ends at tick 16 of its bit), which is the same instant as "start-bit
+timestamp + `char_bits × bit_time`" of the local BAUD_CFG without any arithmetic. The EOF event is emitted when the
+silence reaches t3.5 (idle-high time counted from `char_end`), always *before* the next SOF, and carries the earlier
+timestamp. `char_end` sits on the 16× tick grid, so **the EOF stamp is quantized to up to 1/16 bit (≈ 6.5 µs at 9600 baud,
+≈ 0.54 µs at 115200)** — this bounds the accuracy of response times (response SOF − request EOF) on top of the remote-clock
+term below; the same quantization applies to the µs-based thresholds (fixed timings, overrides), whose gap starts at `char_end`.
+
+Clarifications fixed in Phase 3 (docs/frame_detector.md, docs/timestamp.md):
+- **TS_ROLLOVER `aux`** = number of rollovers since reset, including this one (the first one carries 1), 12 bits, wrapping.
+- **`own_tx`** is the value of the `own_tx` input at the character's start edge (2…3 clocks after the real falling edge).
+- **Break**: a break (line held low for ≥ one character) is one BYTE (data 0x00, framing_err + break) and the frame stays
+  open; the silence is counted in idle-high time, so EOF comes t3.5 after the line is released, and carries the end of the
+  break *character* (not of the low period) as its timestamp. A noise glitch on an idle line delays EOF by about the time
+  `uart_rx` needs to reject it (~9/16 bit).
+- **`overflow_in_frame`** is set when the FIFO reports a dropped push while a frame is open (SOF taken … EOF taken), whichever
+  event was dropped.
 
 **Accuracy of the EOF / TX_DONE timestamp (received frames).** The EOF timestamp is
 `last start edge + char_bits × bit_time`, where `bit_time` comes from the *local* BAUD_CFG, not from the remote

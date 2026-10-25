@@ -11,6 +11,8 @@
 //   next valid. brk = every bit of the character incl. the stop bit(s) read low (data 0, framing_err set, parity_err 0).
 // Start detection is edge-triggered (rxd was high, now low), so after a framing error, a break or a reset the receiver
 //   produces nothing more until the line has been high again: a line held low through reset yields no character.
+// rxd_s: the synchronized line, exactly rxd delayed by two clocks. It is not reset (see below). frame_detector uses it to
+//   pause its idle timers while the line is low, so the design has a single synchronizer for rxd.
 // A start bit that does not hold low at its centre (majority) is dropped and the receiver goes back to hunting;
 //   a real start edge inside that ~9/16 bit window is missed.
 module uart_rx (
@@ -25,7 +27,8 @@ module uart_rx (
     output reg        parity_err,
     output reg        framing_err,
     output reg        brk,
-    output wire       busy          // high from start_edge until valid / false-start drop
+    output wire       busy,         // high from start_edge until valid / false-start drop
+    output wire       rxd_s         // rxd after the 2-FF synchronizer (2 clocks late): the one synchronized copy of the line
 );
     reg       recv;                         // 0 = idle / hunting for a start edge, 1 = receiving a character
     reg       rx_s1, rx_s2, rx_q;           // 2-FF synchronizer + edge-detect delay
@@ -45,7 +48,8 @@ module uart_rx (
     wire       frm_n    = frm | ~vote;
     wire       brk_n    = all_low & ~vote;
 
-    assign busy = recv;
+    assign busy  = recv;
+    assign rxd_s = rx_s2;
 
     // The synchronizer is deliberately NOT reset: it keeps tracking rxd during reset, so a line held low through reset
     // is already seen as low when reset ends (no falling edge) instead of looking like a fresh start edge.

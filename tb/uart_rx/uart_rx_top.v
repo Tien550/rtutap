@@ -14,7 +14,8 @@ module uart_rx_top #(
     output wire        parity_err,
     output wire        framing_err,
     output wire        brk,
-    output wire        busy
+    output wire        busy,
+    output wire        rxd_s
 );
     wire tick16;
 
@@ -28,6 +29,7 @@ module uart_rx_top #(
     uart_rx u_rx (
         .clk(clk), .rst(rst), .tick16(tick16), .rxd(rxd), .line_cfg(line_cfg),
         .start_edge(start_edge), .valid(valid), .data(data),
-        .parity_err(parity_err), .framing_err(framing_err), .brk(brk), .busy(busy)
+        .parity_err(parity_err), .framing_err(framing_err), .brk(brk), .busy(busy),
+        .rxd_s(rxd_s)
     );
 endmodule

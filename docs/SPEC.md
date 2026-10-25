@@ -36,6 +36,15 @@ alternation; it cannot be known electrically on a half-duplex pair.
   chip's USB wired to a connector on this board? Fallback: UART0 through the
   DAP-Link virtual COM port at the highest reliable baud rate.
 
+Transceiver wiring requirement (carrier board, KiCad is the owner's job; also in Phase 4 below):
+- The MAX3485 receiver enable (/RE) must stay **enabled during transmission** (tied low, or a separate pin) and must NOT be tied
+  to DE. In ADAPTER mode `own_tx` marks the characters that come back through our own receiver: the tap **hears its own echo**.
+  Echo is preferred over injecting the TX bytes into the event stream because it shows what is really on the wire, including
+  collisions and a bad transceiver / termination. LOOPBACK mode (internal TX → RX, transceiver disabled) is the only mode that
+  does not need the echo.
+- A stuck-low bus (A/B swapped, shorted, missing bias resistors) is the most common RS-485 wiring fault: the `line_low_long` flag
+  of `frame_detector` exists so that it is never silent (Phase 5: STATUS bit and host warning).
+
 ## 3. RTL requirements (rtl/)
 
 General:
@@ -60,10 +69,15 @@ Modules:
 6. frame_detector:
    - char_bits = 1 + 8 + parity + stop (from line config);
    - t1.5 / t3.5 from char time; above 19200 baud use fixed 750 µs / 1750 µs
-     (Modbus serial line spec); both overridable by register;
+     (Modbus serial line spec); both overridable by register (T15 / T35 override:
+     16-bit µs, 0 = automatic, independent per threshold; if T35 ≤ T15 the T35 rule wins);
    - gap ≥ t3.5 ends a frame; t1.5 < gap < t3.5 inside a frame flags a gap
-     violation (frame continues);
-   - on-the-fly CRC; length check (min 4, max 256 bytes).
+     violation (frame continues); the gap is idle-high time counted from the end of the
+     previous character, so a break (line held low) pauses it;
+   - on-the-fly CRC; length check (min 4, max 256 bytes);
+   - `line_low_long` output: the synchronized line has been continuously low for ≥ t3.5
+     (same threshold logic) — a stuck-low bus; `bus_idle` output for tx_path;
+   - details, tests and mutation results: docs/frame_detector.md.
 7. auto_de: assert DE at TX start bit, hold exactly one character (from line
    config) after the last start bit, then release; never drop DE
    mid-character for any data pattern.
@@ -177,8 +191,16 @@ baud ∈ {1200, 9600, 19200, 38400, 115200}, unless noted.
 4. auto_de, tx_path + tests.
    TODO: DE lead time (DE high before the start bit) and DE tail time (DE held after the last stop bit) as
    registers, like STM32 USART DEAT/DEDT (default: lead 0, tail ≤ 1 bit time per the auto_de requirement).
+   `own_tx` (frame_detector input, added in Phase 3, tied 0 until now): tx_path drives it high from the first start bit until
+   after the last echoed character's start edge has been seen (hold it through the final stop bit plus a few clocks); the
+   detector latches it at each start edge. It relies on the transceiver echo: /RE must stay enabled during TX, see section 2.
+   `bus_idle` (frame_detector output): tx_path's "wait for idle ≥ t3.5" condition.
 5. event_fifo, regs, rtutap_core + integration test + Yosys report.
    TODO: read-only CLK_HZ register so firmware computes BAUD_CFG (`baud_inc`) without hardcoding the clock.
+   TODO: map `frame_detector.line_low_long` to a STATUS bit (read-only, no sticky needed: it follows the line) and have the host
+   tool warn "bus held low — check A/B polarity or bias resistors" while it is set.
+   Core wiring of the event stream (docs/timestamp.md): `ev_grant` for TS_ROLLOVER (and TX_DONE) = no higher-priority event valid
+   in this clock; `ev_dropped` of frame_detector = the FIFO's drop pulse; the FIFO must accept one push per clock.
    TODO: BRAM budget plan (device: 4 M9K blocks, shapes and measured allocation in docs/ag32/FPGA_RESOURCES.md §1a).
    The FPGA event FIFO only has to cover the CPU read latency, so it stays small; the large buffer for USB stalls lives
    in CPU RAM (128 KB SRAM; an 8-byte event ring of 32 KB = 4096 events). Justification at 115200 baud (the highest
