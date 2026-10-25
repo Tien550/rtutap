@@ -36,7 +36,7 @@ ignored (skipped) by the host, not treated as an error.
 | 3 | EOF | bits 0–6 below, bit 7 reserved = 0 | byte count, saturating at 4095 | end of the last stop bit of the frame |
 | 4 | OVERFLOW | bit 0 = saturated | events dropped since the previous OVERFLOW event, saturating at 4095 | moment the event is emitted (space returned) |
 | 5 | TS_ROLLOVER | 0 | rollover epoch counter, low 12 bits | 0 |
-| 6 | TX_DONE | 0 | number of bytes transmitted | end of the last stop bit of the transmitted frame |
+| 6 | TX_DONE | bits 0–3 below, 4–7 reserved = 0 | number of characters put on the line, CRC bytes included | end of the last stop bit of the transmitted frame |
 | 7–15 | reserved | | | |
 
 ### BYTE flags
@@ -63,8 +63,22 @@ ignored (skipped) by the host, not treated as an error.
 | 6 | overflow_in_frame | events were dropped while this frame was being received |
 | 7 | reserved | 0 |
 
-SOF and EOF carry no `own_tx` flag: the host derives it from the frame's BYTE events. A frame we transmit is still
-reported as SOF / BYTE… / EOF (flags own_tx on the BYTEs) followed by TX_DONE.
+### TX_DONE flags (amended in Phase 4, decision D2, 2026-10-25)
+
+| Bit | Name | Meaning |
+|---|---|---|
+| 0 | collision | the echo of a character did not match the byte sent (data, parity or framing error), or an echo came when none was expected: the frame was stopped after that character |
+| 1 | echo_missing | a character ended and its echo had not arrived (receiver off, `/RE` tied to DE, wiring): the frame was stopped after that character. Not raised with `echo_check = 0` |
+| 2 | aborted | not all bytes were sent: CPU abort, collision / missing echo before the last character, mode change, or the send was refused (empty FIFO, FIFO overflow) |
+| 3 | backed_off | the bus became busy during the DE lead at least once (nothing had been sent; the frame went out later). Informational |
+| 4–7 | reserved | 0 |
+
+One TX_DONE per `send` command, always. aux counts the characters started on the line (a refused send or an abort while waiting: 0).
+
+SOF and EOF carry no `own_tx` flag: the host derives it from the frame's BYTE events. A frame we transmit is reported as
+SOF / BYTE… (own_tx on the BYTEs) / **TX_DONE** / EOF: TX_DONE is emitted at the end of the last stop bit, the EOF t3.5 later (it needs the silence).
+If the TX_DONE grant is withheld (the event bus is busy), TX_DONE can come after the EOF. The host matches TX_DONE to the last frame with `own_tx` BYTEs; a
+send that never reached the line (aux 0) has no frame at all. Without an echo (`echo_check = 0` on hardware that does not hear itself) there is only TX_DONE.
 
 ## Timestamp reference points
 
@@ -102,7 +116,8 @@ TX_DONE is not affected: our own transmitter uses the local bit time.
 ## Ordering and 40-bit wrap
 
 - Words are delivered in emission order. Timestamps are non-decreasing in that order, except across a
-  TS_ROLLOVER (timestamp 0).
+  TS_ROLLOVER (timestamp 0) and **between the TX_DONE and the EOF of the frame we sent**: both stamp the end of the last stop bit (TX_DONE from the transmitter, the EOF
+  from the echo's `char_end`), and the two instants differ by a few clocks, so the stamps can differ by ±1 µs in either direction (measured −1 … +1 µs).
 - **Host rule for extending timestamps beyond 40 bits:** keep an epoch counter; increment it on every
   TS_ROLLOVER (the `aux` epoch lets the host resynchronize after dropped packets). A SOF/BYTE/EOF/TX_DONE word that
   follows a TS_ROLLOVER but has a timestamp in the upper half of the range (≥ 2^39) was stamped *before* the wrap

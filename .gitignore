@@ -72,3 +72,15 @@ platform/ag32/trial/ag32_uart_synth/logic/uart_synth.*
 # generated files of the BRAM trial (sources: bram_probe.ve, bram_probe_ip.v.tpl, gen_ip.ps1, run_bram.ps1, logic/ahb2apb.v)
 platform/ag32/trial/ag32_bram_probe/logic/bram_probe.*
 platform/ag32/trial/ag32_bram_probe/logic/bram_probe_ip.v
+# ---- Phase 4 synthesis-only trial: rtl/ modules are copied into logic/ by run_synth.ps1 ----
+platform/ag32/trial/ag32_rtl_synth/logic/baud_gen.v
+platform/ag32/trial/ag32_rtl_synth/logic/uart_rx.v
+platform/ag32/trial/ag32_rtl_synth/logic/uart_tx.v
+platform/ag32/trial/ag32_rtl_synth/logic/crc16_modbus.v
+platform/ag32/trial/ag32_rtl_synth/logic/timestamp.v
+platform/ag32/trial/ag32_rtl_synth/logic/frame_detector.v
+platform/ag32/trial/ag32_rtl_synth/logic/auto_de.v
+platform/ag32/trial/ag32_rtl_synth/logic/tx_path.v
+# generated top-level files of the synth trial (sources: rtl_synth.ve, logic/rtl_synth_ip.v, logic/ahb2apb.v)
+platform/ag32/trial/ag32_rtl_synth/logic/rtl_synth.*
+!platform/ag32/trial/ag32_rtl_synth/logic/rtl_synth_ip.v

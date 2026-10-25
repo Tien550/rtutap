@@ -34,6 +34,7 @@ backups/                           flash dumps from the board — git-ignored, N
 
 - Run from Windows: `.\scripts\wsl-make.ps1 test` (or `check`, `lint`, `test-<module>`, `synth`). Build output lives in `~/.cache/rtutap` inside WSL, never on `/mnt/d`.
 - **`make test` is the everyday gate; at every phase gate also run `make test-full`** (CI only runs after the user pushes). Failures print the seed; repeat with `RTUTAP_SEED=<n>`.
+  `make prove-de` (Yosys SAT proof that the DE pin of `tx_path` is 0 outside ADAPTER mode for every internal state) is part of `make lint`, `make test` and `make test-full`; **never put logic between `tx_path.de` and the pin**, and re-run it on any change of the DE gate or the mode path.
 - **Mutation check, required for every RTL module:** damage the RTL on purpose (wrong polynomial/order/sense, off-by-one tick, ignored flag, state not
   held, ...) and the module's tests must fail on every mutant. Mutants live in `tb/<module>/test_<module>.py` (pytest marker `mutation`, helper
   `tb/common/mutate.py`); run `make mutate` (all) / `make mutate-<module>`; `make test-full` runs them, `make test` does not. A mutant that survives is

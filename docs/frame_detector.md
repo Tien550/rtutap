@@ -15,10 +15,10 @@ Turns the characters of `uart_rx` into `SOF`, `BYTE…`, `EOF` events (Modbus RT
 | `rxd_s`, `busy`, `start_edge`, `valid`, `data`, `parity_err`, `framing_err`, `brk` | From `uart_rx` (`rxd_s` = the synchronized line, 2 clocks late). The detector relies on `data` and the flags being held until the next `valid`. |
 | `tick16`, `tick_us`, `ts[39:0]` | Time base: `baud_gen`'s 16× tick, `timestamp`'s 1 µs tick and counter. |
 | `line_cfg`, `baud_inc`, `t15_ovr`, `t35_ovr` | Live configuration. `t15_ovr` / `t35_ovr`: 16-bit µs, **0 = automatic, independent per threshold**. |
-| `own_tx` | Level from `tx_path` (Phase 4; tie 0 until then). Latched at each `start_edge` into `BYTE.own_tx`. Relies on the transceiver echo (SPEC section 2). |
+| `own_tx` | Level from `tx_path` (high from the first accepted character to one tick16 after the last one ended, docs/tx_path.md). Latched at each `start_edge` into `BYTE.own_tx`. Relies on the transceiver echo (SPEC section 2). |
 | `ev_dropped` | One-clock pulse from the event FIFO: a push was rejected. Sets `EOF.overflow_in_frame` when a frame is open. |
 | `ev_valid`, `ev_word[63:0]` | The event, valid only (no ready), **at most one event per clock**; combinational from held registers. |
-| `bus_idle` | No frame open, no character being received (also not in the clock where `valid` is high) and the line high. `tx_path` waits for it. |
+| `bus_idle` | **The one safe "bus is free" signal** `tx_path` waits for: no frame open, no character being received (also not in the clock where `valid` is high), the line high, **and t3.5 of silence seen since reset** (`quiet`, below). 0 at power-up and after reset. |
 | `line_low_long` | The synchronized line has been low for ≥ t3.5 (same threshold logic as the frame split); falls two clocks after the line is high again. |
 
 ## Behaviour
@@ -63,8 +63,10 @@ emitted (≥ 1 ms after the last byte). Bytes with errors are folded as received
 while a character is being received (otherwise a relatched, smaller t3.5 would split the frame in the middle of the character — found by the test `config_changes`). Mid-frame changes are "defined and safe", not
 meaningful: exactly one EOF per frame, nothing lost. A `baud_inc` change rescales a gap in progress; `baud_inc = 0` stops the tick16-based timers (and uart_rx).
 
-**Reset and power-up.** Reset clears every register including a pending SOF/BYTE/EOF: nothing comes out after it, the next frame counts from 1. With all registers 0 and no reset (FPGA configuration) the detector is idle and the
+**Reset and power-up.** Reset clears every register including a pending SOF/BYTE/EOF: nothing comes out after it, the next frame counts from 1. With all registers 0 and no reset (FPGA configuration) the detector is idle, `bus_idle` is 0 (cold start, below) and the
 first frame is complete. A line held low through reset gives no character, `bus_idle` stays 0 and `line_low_long` rises t3.5 after (the configuration follows the live inputs while idle).
+
+**Cold start: `bus_idle` after reset (decision D1, Phase 4).** Right after a reset the detector has not seen the bus: a transmitter must not start in the middle of someone else's character, and Modbus wants t3.5 of silence before the first frame. So `bus_idle` is gated with a flop `quiet` (reset 0; all-zero power-up = not quiet). `quiet` is set by the first EOF, or by **t3.5 of continuous line-high silence with no character at all**: in the cold phase (`~quiet & ~in_frame`) the gap counters `g16` / `gus` run from reset with the same thresholds (character time, fixed 750 / 1750 µs, overrides, live configuration) and restart whenever the synchronized line is low (a character or a glitch always makes it low first); `quiet` is set when `ge35` is reached. After that `bus_idle` is the old rule. A reset clears `quiet`. The cold t3.5 uses the configuration live during the silence: write BAUD_CFG / LINE_CFG while the core is held in reset (Phase 5). No other consumer needed the old semantics (only `tx_path`, and the tests, which now expect 0 after a reset).
 
 **`own_tx`.** Latched at `start_edge`, so the flag is the value 2 … 3 clocks after the character's real start. tx_path must hold the level through the echo's start edges (SPEC Phase 4).
 
@@ -90,12 +92,13 @@ the **exact oracle** takes the observed `tick16` / `tick_us` / `valid` pulses an
 | `violation_then_back_to_back` | gap in (t1.5, t3.5) flags only the next character; back-to-back characters from a 2.5 % fast remote are not flagged |
 | `config_changes` | frozen per character (E1↔N1↔O2, t3.5 and t1.5), live while idle, parity code 3 = none; `baud_change_between_frames` |
 | `reset_mid_frame` | reset mid-character / between characters / in the t3.5 timer / in the `valid` clock / in the SOF clock: nothing after it; next frame complete |
-| `power_up_without_reset` | every register deposited as 0, no reset: idle, first frame complete |
-| `line_low_through_reset` | line low through reset: no events, `line_low_long` at t3.5, falls when the line is high, next frame fine |
+| `power_up_without_reset` | every register deposited as 0, no reset: idle, `bus_idle` low, first frame complete |
+| `cold_start_silence` | after a reset `bus_idle` is low and rises **exactly** at the T-th tick (tick16 or µs, counted from the last activity; character time, fixed and override units); a reset after the bus was quiet clears it; glitches (also one just before the end) restart the silence; a character in the middle of the wait postpones `bus_idle` to its EOF (one rise, at the EOF clock) |
+| `line_low_through_reset` | line low through reset: no events, `line_low_long` at t3.5, falls when the line is high, `bus_idle` still low, next frame fine |
 | `glitches` | low glitches 0.08…0.4 bit on an idle line, between characters and in the silence: no extra events; EOF later by the 9/16-bit pause (lower bound asserted); `bus_idle` low while `uart_rx` decides |
 | `own_tx_latched_at_start_edge`, `overflow_in_frame` | latch point of `own_tx` (inverted after the start bit); `ev_dropped` right after SOF, in a `valid` clock, between frames |
 | `line_low_long_flag` | low pulses around t3.5: exact tick count decides whether the flag rises (T−1/T coverage), falls exactly 2 clocks after the line is high; also with override |
-| `rollover_collisions` (cell with `TS_W = 1`) | 40 frames with a TS_ROLLOVER every 2 µs: detector events unchanged, rollover words delivered once with consecutive epochs, ≥ 2 detector events coincided with a waiting rollover |
+| `rollover_collisions` (cell with `TS_W = 1`) | 120 frames with a TS_ROLLOVER every 2 µs: detector events unchanged, rollover words delivered once with consecutive epochs, ≥ 2 detector events coincided with a waiting rollover |
 
 Cells: fast = (12 MHz, 9600), (12 MHz, 115200), (48 MHz, 38400), (100 MHz, 19200), (100 MHz, 115200) on Verilator; Icarus smoke = (12 MHz, 19200), (48 MHz, 115200); full = 1200 and 9600 baud at 12 MHz only
 plus 19200 / 38400 / 115200 at all three clocks (11 cells), the volume cell (12 MHz, 115200) and the rollover cell. Heavy tests are scaled per cell (see `HEAVY`, `BIG_FRAMES` in the testbench).
@@ -107,7 +110,9 @@ plus 19200 / 38400 / 115200 at all three clocks (11 cells), the volume cell (12 
 | `make test` (everything: 64 RTL tests incl. timestamp, frame_detector fast cells, Icarus smoke, rollover cell) | 107 s |
 | `make mutate-timestamp` (21 mutants) | 56 s wall |
 | `make mutate-frame_detector` (90 mutants, 6 in parallel) | 562 s wall |
-| `make test-full` = 161 tests + `make mutate` (all 6 modules, 159 mutants) | **1348 s = 22.5 min** (tests 12 min 08 s, mutation 10 min 18 s) |
+| `make test-full` = 161 tests + `make mutate` (all 6 modules, 159 mutants), end of Phase 3 | 1348 s = 22.5 min (tests 12 min 08 s, mutation 10 min 18 s) |
+| **`make test-full` = 182 tests + `prove-de` + `make mutate` (all 8 modules, 274 mutants), end of Phase 4** | **1810 s = 30.2 min** (tests 14 min 17 s, mutation 15 min 49 s; budget 35 min) |
+| `make mutate-auto_de` (25 mutants) / `mutate-tx_path` (81) | 110 s / 511 s wall (inside the full run) |
 
 Where the time goes: the simulator runs 10 ms (100 MHz) … 100 ms (12 MHz) of simulated time per wall second, and a 1200-baud t3.5 alone is 32 ms. The exhaustive sweeps (all 6
 parity/stop combos, all override cases, 1/3-unit steps plus clock-by-clock plus random probes) therefore run in the 12 MHz cells from 9600 baud up; the 1200-baud and 48 / 100 MHz cells run one
@@ -121,7 +126,7 @@ loss is possible).
 - `start_edge` latency after the real falling edge: 2.00 … 2.99 clocks at 12 / 48 / 100 MHz (13 … 99 characters per cell; asserted `2 < latency ≤ 3`), so the stamp register (one clock later) is 3 … 4 clocks late.
 - Gap counts: for every probed gap the detector's decision equals the exact tick count of the oracle, at 12 / 48 / 100 MHz and 1200 … 115200 baud, including the clock-by-clock sweeps across each flip. The count is within
   about +1 / −1 unit of the true gap (`char_end` is on the tick16 grid: up to 1/16 bit early; observed, e.g., +4 µs at 9600 baud for a µs threshold).
-- Synthesis (generic Yosys `abc -lut 4`, `make synth`, CLK_HZ 100 MHz): `frame_detector` **377 LUT4 / 214 FF** (includes its `crc16_modbus`, 41 / 16), `timestamp` **85 / 62**. Phases 1 … 3 together
+- Synthesis (generic Yosys `abc -lut 4`, `make synth`, CLK_HZ 100 MHz): `frame_detector` **376 LUT4 / 215 FF** (377 / 214 before the cold-start change; native Supra 437 LUT4 / 206 FF with the wrapper's observers, docs/synth_native.md) (includes its `crc16_modbus`, 41 / 16), `timestamp` **85 / 62**. Phases 1 … 3 together
   (baud_gen 85, uart_rx 51, uart_tx 54, crc16 41 inside the detector, detector 336 without it, timestamp 85) ≈ 650 LUT4, below the 1000 early-warning line for `rtutap_core` (the remaining modules are tx_path, auto_de,
   event_fifo, regs). The native Supra flow was not run for these two modules (Phase 7 gate); the generic count over-counts carry arithmetic.
 
@@ -135,8 +140,8 @@ loss is possible).
 
 ## Mutation check (`make mutate-frame_detector`)
 
-90 damaged copies of the RTL, each built into the testbench of the profile that must catch it (`char`: 12 MHz / 19200 baud; `fixed`: 12 MHz / 38400 baud; `volume`: 12 MHz / 115200, 4094 … 4100-byte frames), the
-unmodified RTL through the same path first for each profile; **90/90 caught** (wall 562 s with 6 workers). A mutant only counts if a cocotb test failed (a build error aborts the check). Survivors found while the
+99 damaged copies of the RTL (90 from Phase 3 + 9 for the cold-start rule `quiet`, Phase 4), each built into the testbench of the profile that must catch it (`char`: 12 MHz / 19200 baud; `fixed`: 12 MHz / 38400 baud; `volume`: 12 MHz / 115200, 4094 … 4100-byte frames), the
+unmodified RTL through the same path first for each profile; **99/99 caught** (wall 927 s with 6 workers inside `make test-full`, 562 s for the first 90 alone). A mutant only counts if a cocotb test failed (a build error aborts the check). Survivors found while the
 tests were written, fixed by strengthening the tests (the mutants were not changed): `crc_skips_bytes_with_errors` (no frame with errors had a valid CRC: the error frame now has a good CRC and must show
 crc_ok = 1 together with the flags), `overflow_counted_outside_frames` (the drop pulse in the `valid` clock of a frame's first character must not count), and earlier: `eof_decided_while_receiving` was a real RTL bug
 found by `config_changes` (a relatched, smaller t3.5 split the frame in the middle of the next character). `RTUTAP_ONLY_MUTANTS=name,name make mutate-frame_detector` re-checks selected mutants.
@@ -214,7 +219,7 @@ found by `config_changes` (a relatched, smaller t3.5 split the frame in the midd
 | `overflow_counted_outside_frames` | overflow_in_frame |
 | `overflow_never_set` | overflow_in_frame |
 | `overflow_missed_in_valid_clock` | overflow_in_frame |
-| `bus_idle_ignores_line` | line_low_through_reset |
+| `bus_idle_ignores_line` | cold_start_silence (the line goes low on a quiet bus; `line_low_through_reset` no longer sees it since `quiet` is 0 there) |
 | `bus_idle_ignores_receiving` | glitches |
 | `bus_idle_ignores_valid_clock` | frames_normal, gap_thresholds_exact, register_overrides, errors_in_frame, frame_lengths, crc_wiring, config_changes, baud_change_between_frames, reset_mid_frame, power_up_without_reset, line_low_through_reset, glitches, violation_then_back_to_back, own_tx_latched_at_start_edge, overflow_in_frame |
 | `bus_idle_ignores_open_frame` | frames_normal, gap_thresholds_exact, register_overrides, errors_in_frame, frame_lengths, crc_wiring, config_changes, baud_change_between_frames, reset_mid_frame, power_up_without_reset, line_low_through_reset, glitches, violation_then_back_to_back, own_tx_latched_at_start_edge, overflow_in_frame |
@@ -233,3 +238,12 @@ found by `config_changes` (a relatched, smaller t3.5 split the frame in the midd
 | `reset_keeps_frame_open` | reset_mid_frame |
 | `reset_keeps_pending_byte` | reset_mid_frame |
 | `reset_keeps_pending_sof` | reset_mid_frame |
+| `cold_quiet_set_by_reset` | line_low_through_reset, cold_start_silence |
+| `cold_quiet_not_cleared_by_reset` | line_low_through_reset, cold_start_silence |
+| `bus_idle_ignores_quiet` | power_up_without_reset, line_low_through_reset, cold_start_silence |
+| `cold_silence_never_completes` | cold_start_silence |
+| `cold_uses_t15` | cold_start_silence |
+| `cold_not_restarted_by_low` | cold_start_silence |
+| `cold_quiet_not_set_by_eof` | frames_normal, cold_start_silence |
+| `cold_quiet_set_by_start_edge` | cold_start_silence |
+| `cold_ignores_open_frame` | gap_thresholds_exact, register_overrides, config_changes, glitches, violation_then_back_to_back |

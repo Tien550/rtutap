@@ -18,7 +18,12 @@
 // Config (cb, fixed/char mode, overrides) follows the live inputs while no frame is open and no character is being
 //   received, and is frozen from every start_edge on: a change takes effect at the next character (uart_rx latches
 //   line_cfg per character the same way).
-// bus_idle: no frame open, no character being received, line high (tx_path waits for it).
+// bus_idle: the one safe "bus is free" signal (tx_path waits for it): no frame open, no character being received, line high, AND the bus
+//   has been seen silent for at least t3.5 since reset: `quiet` is 0 after reset (and at FPGA power-up, all registers 0) and is set by the
+//   first EOF or by t3.5 of continuous line-high silence with no character at all (cold start). In the cold phase the gap counters run
+//   from reset and restart whenever the synchronized line is low (a character or glitch always makes it low first). After the first EOF
+//   the old rule applies (bus_idle follows the EOF).
+//   The cold t3.5 uses the configuration live during the silence: write BAUD_CFG / LINE_CFG while the core is held in reset (Phase 5).
 // line_low_long: the synchronized line has been low for >= t3.5 (same threshold logic, live-tracked config when idle):
 //   a stuck-low bus (short, swapped A/B, missing bias) must not be silent. Clears the clock after the line is high again.
 //   A normal character is low for at most 9 bit times, far below t3.5; with a tiny override it can trigger.
@@ -97,7 +102,9 @@ module frame_detector #(
     reg  [2:0]  ce_n;
     reg  [10:0] g16;
     reg  [15:0] gus;
-    wire        cnt_en = armed & rxd_s & ~busy;
+    reg         quiet;                 // t3.5 of silence seen since reset (cold start), or an EOF
+    wire        cold   = ~quiet & ~in_frame;       // cold start: no character yet (in_frame stays set from the first valid to the first EOF)
+    wire        cnt_en = (armed | cold) & rxd_s & ~busy;
     wire        ce_done = ce_pend & tick16 & (ce_n == 3'd1);
 
     wire ge35 = (l_o35 != 16'd0) ? (gus >= l_o35) : l_fixed ? (gus >= T35_FIXED_US) : (g16 >= t35_c);
@@ -130,7 +137,7 @@ module frame_detector #(
         .clk(clk), .rst(rst), .clear(~in_frame), .valid(valid), .data(data), .crc(crc_value), .ok(crc_ok)
     );
 
-    assign bus_idle = ~in_frame & ~busy & ~valid & rxd_s;
+    assign bus_idle = quiet & ~in_frame & ~busy & ~valid & rxd_s;
     assign ev_valid = p_sof | p_byte | eof_r;
     assign ev_word  = eof_r ? {TYPE_EOF, 1'b0, ovf, (count > MAX_BYTES), (count < MIN_BYTES), any_gv, any_frm, any_par, crc_ok,
                                count, ts_end}
@@ -144,6 +151,7 @@ module frame_detector #(
             l_o15    <= 16'd0;
             l_o35    <= 16'd0;
             in_frame <= 1'b0;
+            quiet    <= 1'b0;
             armed    <= 1'b0;
             ce_pend  <= 1'b0;
             ce_n     <= 3'd0;
@@ -200,6 +208,9 @@ module frame_detector #(
                 g16    <= 11'd0;
                 gus    <= 16'd0;
                 ts_end <= ts;
+            end else if (cold & ~rxd_s) begin                // cold start: the silence restarts whenever the line is low (busy implies it)
+                g16    <= 11'd0;
+                gus    <= 16'd0;
             end else if (cnt_en) begin
                 if (tick16 && g16 != 11'h7FF)   g16 <= g16 + 11'd1;
                 if (tick_us && gus != 16'hFFFF) gus <= gus + 16'd1;
@@ -222,6 +233,8 @@ module frame_detector #(
             eof_r   <= eof_cond;
             if (eof_cond)
                 in_frame <= 1'b0;
+            if (eof_cond | (cold & cnt_en & ge35))               // first EOF, or t3.5 of silence from reset
+                quiet <= 1'b1;
 
             if (valid) begin
                 in_frame <= 1'b1;

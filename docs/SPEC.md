@@ -42,6 +42,11 @@ Transceiver wiring requirement (carrier board, KiCad is the owner's job; also in
   Echo is preferred over injecting the TX bytes into the event stream because it shows what is really on the wire, including
   collisions and a bad transceiver / termination. LOOPBACK mode (internal TX → RX, transceiver disabled) is the only mode that
   does not need the echo.
+- **DE needs a pull-down resistor (10 k … 47 k) to GND on the carrier board**, and `DI` (our `txd`) a pull-up to 3V3. The AG32 pins may float (or sit at an unspecified level) while the FPGA
+  is unconfigured, during the CPU boot / configuration load and in reset; the RTL guarantees DE = 0 only once configured (every register 0 = DE off, and the pin is gated by the mode
+  register, docs/tx_path.md section 1). With the pull-up an accidentally enabled driver puts the idle (mark) level on the bus, never a break.
+- A board whose `/RE` is tied to DE (receiver off while sending) breaks the echo: the tap cannot check its own frames, so **`echo_check` must be switched off** for it (default on; with it on the
+  first character gives `echo_missing` and the frame is aborted). Prefer wiring `/RE` as required above.
 - A stuck-low bus (A/B swapped, shorted, missing bias resistors) is the most common RS-485 wiring fault: the `line_low_long` flag
   of `frame_detector` exists so that it is never silent (Phase 5: STATUS bit and host warning).
 
@@ -76,13 +81,14 @@ Modules:
      previous character, so a break (line held low) pauses it;
    - on-the-fly CRC; length check (min 4, max 256 bytes);
    - `line_low_long` output: the synchronized line has been continuously low for ≥ t3.5
-     (same threshold logic) — a stuck-low bus; `bus_idle` output for tx_path;
+     (same threshold logic) — a stuck-low bus; `bus_idle` output for tx_path: the one safe "bus is free" signal — false after reset until t3.5 of silence has been seen (or the
+     first EOF), so a transmitter never starts into a frame that was already running;
    - details, tests and mutation results: docs/frame_detector.md.
-7. auto_de: assert DE at TX start bit, hold exactly one character (from line
-   config) after the last start bit, then release; never drop DE
-   mid-character for any data pattern.
-8. tx_path: TX FIFO → optional CRC append → wait bus idle ≥ t3.5 →
-   uart_tx + auto_de.
+7. auto_de: DE rises before the first start bit (lead, 1/16-bit units, DE_TIMING reset value 1), stays high for the whole frame (it cannot fall mid-character or between back-to-back
+   characters, whatever the data), and falls `tail` (reset value 0) ticks after the last stop bit; never drops mid-character for any data pattern. Docs: docs/auto_de.md.
+8. tx_path: TX FIFO (256 × 8, one block RAM) → optional CRC append → wait bus idle ≥ t3.5 (`bus_idle`) → uart_tx + auto_de, with the echo check (collision / echo_missing abort
+   the frame at a character boundary), `own_tx`, abort in every state and the TX_DONE event. **The DE pin is `de_core & mode == ADAPTER`, the only driver, proven for every
+   internal state by `make prove-de`.** Docs: docs/tx_path.md.
 9. event_fifo: events to the CPU; on full, drop and count, then emit an
    OVERFLOW event when space returns.
 10. regs: vendor-neutral memory-mapped interface
@@ -98,7 +104,7 @@ docs/event_format.md, which is normative; this is the summary):
 - [63:60] type: 0 = invalid (an all-zero word is a bug), 1 SOF, 2 BYTE,
   3 EOF, 4 OVERFLOW, 5 TS_ROLLOVER, 6 TX_DONE, 7–15 reserved
 - [59:52] flags (bit n = word bit 52+n)
-  - SOF, TS_ROLLOVER, TX_DONE: 0 (reserved)
+  - SOF, TS_ROLLOVER: 0 (reserved); TX_DONE: bit0 collision, bit1 echo_missing, bit2 aborted, bit3 backed_off (docs/event_format.md)
   - BYTE: bit0 parity_err, bit1 framing_err, bit2 break,
     bit3 gap_violation_before, bit4 own_tx
   - EOF: bit0 crc_ok, bit1 any_parity_err, bit2 any_framing_err,
@@ -107,7 +113,7 @@ docs/event_format.md, which is normative; this is the summary):
   - OVERFLOW: bit0 = count saturated
 - [51:40] aux
   - SOF: 0; BYTE: [7:0] data byte, [11:8] = 0
-  - EOF: byte count, saturating at 4095; TX_DONE: bytes transmitted
+  - EOF: byte count, saturating at 4095; TX_DONE: characters transmitted (CRC included)
   - OVERFLOW: events dropped since the previous OVERFLOW event,
     saturating at 4095 (DROP_COUNT keeps the full 32-bit total)
   - TS_ROLLOVER: rollover epoch counter, low 12 bits
@@ -167,7 +173,9 @@ baud ∈ {1200, 9600, 19200, 38400, 115200}, unless noted.
 - auto_de: DE high no later than the start bit edge; low within 1 bit time
   after the final stop bit; never low mid-character (0x00, 0xFF, 0x55,
   random); back-to-back characters keep DE high.
-- tx_path: waits idle ≥ t3.5 before sending; appended CRC correct.
+- tx_path: waits idle ≥ t3.5 before sending; appended CRC correct. Bus safety: DE pin 0 in
+  SNIFF / LOOPBACK / reserved mode (simulation + `make prove-de`), power-up and reset, back-off
+  when the bus becomes busy during the lead, collision / missing echo, abort in every state.
 - event_fifo: full/empty, drop counting, OVERFLOW event.
 - rtutap_core integration: a cocotb Modbus bus model drives RX with
   realistic request/response transactions (configurable turnaround, injected
@@ -189,12 +197,16 @@ baud ∈ {1200, 9600, 19200, 38400, 115200}, unless noted.
 2. crc16_modbus + tests.
 3. timestamp, frame_detector + tests.
 4. auto_de, tx_path + tests.
-   TODO: DE lead time (DE high before the start bit) and DE tail time (DE held after the last stop bit) as
-   registers, like STM32 USART DEAT/DEDT (default: lead 0, tail ≤ 1 bit time per the auto_de requirement).
-   `own_tx` (frame_detector input, added in Phase 3, tied 0 until now): tx_path drives it high from the first start bit until
-   after the last echoed character's start edge has been seen (hold it through the final stop bit plus a few clocks); the
-   detector latches it at each start edge. It relies on the transceiver echo: /RE must stay enabled during TX, see section 2.
-   `bus_idle` (frame_detector output): tx_path's "wait for idle ≥ t3.5" condition.
+   Done (plan: docs/phase4_plan.md; docs/auto_de.md, docs/tx_path.md). Decisions recorded there:
+   - DE lead / tail are registers in 1/16-bit units (like STM32 DEAT/DEDT), 8 bits each; **reset values lead 1, tail 0** (Phase 5 register DE_TIMING; the lead covers the
+     transceiver's driver-enable time, the tail is 0 because the stop bit is the idle level).
+   - `own_tx` (frame_detector input) is high from the first accepted character until one tick after the last one ended; it relies on the transceiver echo (/RE enabled, section 2).
+   - `bus_idle` (frame_detector output) is the one safe idle signal for tx_path: false after reset until t3.5 of silence has been seen (D1).
+   - TX_DONE flags collision / echo_missing / aborted / backed_off, emitted before the EOF of our own frame (D2); collision and missing echo stop the frame at a character
+     boundary, `echo_check` (default on) switches the check off for boards with /RE tied to DE (D3); no hardware wait timeout, abort works in every state (D4).
+   - The DE pin is gated by the mode register and proven 0 for every internal state outside ADAPTER (`make prove-de`).
+   Phase 5 consumers: mode encoding 00 SNIFF (reset) / 01 ADAPTER / 10 LOOPBACK / 11 reserved; registers TX_FIFO, TX_CTRL (send, append_crc, abort, flush, echo_check),
+   TX_STATUS (state, fifo_count, overflow, wr_rejected, mode_rejected), DE_TIMING; write BAUD_CFG / LINE_CFG while the core is held in reset (cold-start silence is measured with the live configuration).
 5. event_fifo, regs, rtutap_core + integration test + Yosys report.
    TODO: read-only CLK_HZ register so firmware computes BAUD_CFG (`baud_inc`) without hardcoding the clock.
    TODO: map `frame_detector.line_low_long` to a STATUS bit (read-only, no sticky needed: it follows the line) and have the host

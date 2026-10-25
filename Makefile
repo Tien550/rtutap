@@ -2,7 +2,8 @@
 # (from Windows: scripts/wsl-make.ps1 <target>). Build output goes to $(CACHE), never /mnt/d.
 #
 #   make check            toolchain versions
-#   make lint             verilator --lint-only -Wall on every rtl/*.v (+ the self-test DUT)
+#   make lint             verilator --lint-only -Wall on every rtl/*.v (+ the self-test DUT) and the DE-pin proof (prove-de)
+#   make prove-de         Yosys SAT proof: the DE pin of tx_path is 0 for every internal state whenever mode != ADAPTER
 #   make test             fast everyday set: test-rtl + test-host (RTL tests marked `full` or `mutation` are skipped)
 #   make mutate           mutation checks (RTL damaged on purpose, the tests must fail on every mutant), all modules
 #   make test-full        everything: fast set + volume runs + full matrix + make mutate (run at every phase gate)
@@ -47,10 +48,10 @@ MUT_JOBS ?= 3
 XDIST     := $(shell $(PY) -c 'import xdist' 2>/dev/null && echo "-n $(JOBS)")
 MUT_XDIST := $(shell $(PY) -c 'import xdist' 2>/dev/null && echo "-n $(MUT_JOBS)")
 
-.PHONY: help check lint test test-full test-rtl test-host mutate synth clean
+.PHONY: help check lint prove-de test test-full test-rtl test-host mutate synth clean
 
 help:
-	@sed -n '2,14p' Makefile | sed 's/^# \{0,1\}//'
+	@sed -n '2,15p' Makefile | sed 's/^# \{0,1\}//'
 
 check:
 	@bash scripts/check_toolchain.sh
@@ -62,13 +63,19 @@ lint:
 	  verilator --lint-only -Wall --timing -y rtl --top-module $$m $$f || fail=1; \
 	done; \
 	if [ $$fail = 0 ]; then echo "lint: OK ($(words $(LINT_SRC)) files)"; else echo "lint: FAILED"; exit 1; fi
+	@$(MAKE) --no-print-directory prove-de
+
+# The pin gate of tx_path (scripts/prove_de.sh). `make test` also runs it (tb/tx_path/test_tx_path.py::test_prove_de); the mutants of the
+# gate are checked by `make mutate-tx_path`.
+prove-de:
+	@bash scripts/prove_de.sh
 
 test: test-rtl test-host
 
 test-rtl:
 	cd tb && $(PY) -m pytest -q -p no:cacheprovider $(XDIST) -m "not full and not mutation"
 
-test-full: test-host
+test-full: test-host prove-de
 	cd tb && RTUTAP_FULL=1 $(PY) -m pytest -q -p no:cacheprovider $(XDIST) -m "not mutation"
 	$(MAKE) --no-print-directory mutate
 

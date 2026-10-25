@@ -18,8 +18,9 @@ Inside `rtutap_core` (single clock domain `clk`, synchronous active-high `rst`):
                               ▲  ▲        ▲   │ crc16_modbus (on the fly)      ▲
                   baud_gen ───┘  │   timestamp (40-bit µs) ─────────────────┘ (SOF/BYTE/EOF/ROLLOVER stamps)
                                  │
- CPU ─► regs (TX_FIFO, TX_CTRL) ─► tx_path ─► uart_tx ─► rs485_tx
-                                       └─ idle ≥ t3.5 ─► auto_de ─► rs485_de
+ CPU ─► regs (TX_FIFO, TX_CTRL) ─► tx_path ─► uart_tx ─► rs485_tx            echo (/RE enabled): rs485_rx ─► uart_rx ─► frame_detector (own_tx)
+                                       │  └─ bus_idle (t3.5) from frame_detector
+                                       └─ auto_de ─► de_core ─AND mode==ADAPTER─► rs485_de   (proof: make prove-de)
 ```
 
 | Module | Role | Phase |
@@ -29,8 +30,8 @@ Inside `rtutap_core` (single clock domain `clk`, synchronous active-high `rst`):
 | crc16_modbus | byte-wise CRC, residual check | 2 |
 | timestamp | 40-bit µs counter, rollover event | 3 |
 | frame_detector | t1.5 / t3.5, gap violation, CRC, length check → SOF/BYTE/EOF | 3 |
-| auto_de | DE from start bit to one character after the last start bit | 4 |
-| tx_path | TX FIFO, optional CRC append, wait idle ≥ t3.5 | 4 |
+| auto_de | DE before the first start bit (lead) until after the last stop bit (tail), never low mid-character; docs/auto_de.md | 4 |
+| tx_path | TX FIFO (1 block RAM), CRC append, wait for a silent bus, echo check, abort, TX_DONE, the gated DE pin; docs/tx_path.md | 4 |
 | event_fifo | 64-bit events, drop counting, OVERFLOW event | 5 |
 | regs | vendor-neutral register interface (`docs/registers.md`, written in Phase 5) | 5 |
 | rtutap_core | top level | 5 |

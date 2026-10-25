@@ -9,7 +9,7 @@ import random
 import bisect
 
 import cocotb
-from cocotb.triggers import ClockCycles, RisingEdge, Timer
+from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge, Timer
 from cocotb.utils import get_sim_time
 from common.baud import baud_inc
 from common.crc import append_crc, crc16
@@ -443,7 +443,7 @@ async def reset_mid_frame(dut):
 @cocotb.test(skip=not NORMAL)
 async def power_up_without_reset(dut):
     """FPGA configuration state: every register 0 and NO reset pulse, rxd idle high -> no events, line_low_long low, bus_idle
-    high; the first frame is complete (SOF, BYTEs, EOF, count from 1)."""
+    low (the cold-start silence has not been seen yet); the first frame is complete (SOF, BYTEs, EOF, count from 1)."""
     regs = {"u_fd": declared_regs("rtl/frame_detector.v"), "u_rx": declared_regs("rtl/uart_rx.v"),
             "u_baud": declared_regs("rtl/baud_gen.v"), "u_ts": declared_regs("rtl/timestamp.v")}
     assert {"in_frame", "count", "ts_start"} <= regs["u_fd"] and {"recv", "rx_s1"} <= regs["u_rx"] and "acc" in regs["u_baud"], regs
@@ -463,7 +463,7 @@ async def power_up_without_reset(dut):
     b.set_line(BAUD, PAR_EVEN, 0)
     b.origin_ps = get_sim_time("ps")          # every counter, the timestamp's included, starts from 0 here
     await ClockCycles(dut.clk, 80)
-    assert not b.events and int(dut.line_low_long.value) == 0 and int(dut.bus_idle.value) == 1, \
+    assert not b.events and int(dut.line_low_long.value) == 0 and int(dut.bus_idle.value) == 0, \
         f"activity after power-up: {b.events[:2]}, line_low_long {int(dut.line_low_long.value)}, bus_idle {int(dut.bus_idle.value)}"
     await after_reset_frame(b, "first frame after power-up", 0)
 
@@ -486,9 +486,110 @@ async def line_low_through_reset(dut):
     dut.rxd.value = 1
     await ClockCycles(dut.clk, 5)
     assert int(dut.line_low_long.value) == 0, "line_low_long still set after the line is high"
+    assert int(dut.bus_idle.value) == 0, "bus_idle high right after a line held low through reset went high (t3.5 not yet seen)"
     await Timer(int(3 * b.bit_ps), "ps")
     b.clear()
     await after_reset_frame(b, "frame after a line held low through reset", 0)
+
+
+# ---- cold start: bus_idle stays low until t3.5 of silence has been seen ------------------------------------------------------
+async def cold_bench(dut, par, stop2):
+    """Reset with the line config already applied (the cold silence is measured with the live config), activity monitors on."""
+    b = Bench(dut)
+    await b.setup(do_reset=False)
+    dut.rst.value = 1
+    b.set_line(BAUD, par, stop2)
+    b.idle_r, b.act_end = [], []
+
+    async def watch(sig, val, lst):
+        while True:
+            await cocotb.triggers.Edge(sig)
+            if sig.value.is_resolvable and int(sig.value) == val:
+                lst.append(get_sim_time("ps"))
+
+    cocotb.start_soon(watch(dut.bus_idle, 1, b.idle_r))
+    cocotb.start_soon(watch(dut.rxd_s, 1, b.act_end))        # the line is high again: the silence counts from here ...
+    cocotb.start_soon(watch(dut.busy, 0, b.act_end))         # ... and uart_rx is done with a false start
+    b.trace_on()
+    await b.reset(3)
+    return b
+
+
+def cold_expected(b):
+    """Exact time bus_idle must rise: the T-th tick of the t3.5 unit (tick16 or us) counted from the last activity, plus two clocks
+    (counter -> quiet flop -> bus_idle). Ticks visible from the clock where cnt_en is visible count (t_k >= end of activity)."""
+    ea = max([b.origin_ps] + b.act_end)
+    unit, n = b.count_thresholds()[1]
+    src = b.t16 if unit == "t16" else b.tus
+    i = bisect.bisect_left(src, ea)
+    assert i + n <= len(src), f"oracle: only {len(src) - i} ticks after the last activity, need {n}"
+    return src[i + n - 1] + 2 * PERIOD_PS
+
+
+async def cold_wait(b, what, t35, band):
+    """Let the silence run out (and a margin), then compare the rise of bus_idle with the oracle."""
+    await Timer(int(1.0 * t35 + band + 10 * b.bit_ps), "ps")
+    await Timer(int(0.3 * t35), "ps")                         # ticks for the oracle, and time for a late (or early) rise
+    rises = [t for t in b.idle_r if t > b.origin_ps]
+    want = cold_expected(b)
+    assert rises, f"{what}: bus_idle never rose (expected {(want - b.origin_ps) / 1e6:.2f} us after the reset)"
+    assert rises[-1] == want, (f"{what}: bus_idle rose {(rises[-1] - want) / PERIOD_PS:+.0f} clocks from the exact "
+                               f"t3.5 expectation ({len(rises)} rises)")
+    assert len(rises) == 1, f"{what}: bus_idle rose {len(rises)} times: {rises}"
+    assert int(b.dut.bus_idle.value) == 1, f"{what}: bus_idle fell again"
+
+
+@cocotb.test(skip=not NORMAL)
+async def cold_start_silence(dut):
+    """After a reset bus_idle is low until t3.5 of line-high silence has been seen: exact tick count (character-time, fixed 1750 us and
+    override units); glitches restart the silence; a character during the wait postpones bus_idle to its EOF; a reset after the
+    bus was quiet clears it again."""
+    combos = COMBOS[:1] if (REDUCED or SMOKE) else COMBOS3
+    for par, stop2 in combos:
+        b = await cold_bench(dut, par, stop2)
+        for o35 in ([0] if SMOKE or LOW_BAUD else [0, int(b.thresholds()[1] / 1e6 * 0.6) + 3]):
+            b.set_overrides(0, o35)
+            await b.pulse_reset(3)
+            b.idle_r.clear()
+            t15, t35, band = b.thresholds()
+            what = f"{name_of(par, stop2)} o35={o35}"
+            # 1. plain silence from reset: low right after the reset and until the exact tick
+            await ClockCycles(dut.clk, 4)
+            assert int(dut.bus_idle.value) == 0, f"{what}: bus_idle high right after reset"
+            await cold_wait(b, what + " plain", t35, band)
+            # 2. a reset after the bus was quiet clears it, the silence starts again (same exact rise, once)
+            await b.pulse_reset(3)
+            b.idle_r.clear()
+            await ClockCycles(dut.clk, 4)
+            assert int(dut.bus_idle.value) == 0, f"{what}: bus_idle still high after a reset"
+            # 3. glitches in the silence restart it (also one close to the end)
+            for w_bits, frac in ((0.25, 0.5), (0.4, 0.93), (0.25, 0.3), (0.4, 0.8)):
+                await Timer(int(frac * t35 + random.uniform(0, PERIOD_PS)), "ps")
+                dut.rxd.value = 0
+                await Timer(int(max(w_bits * b.bit_ps, 4 * PERIOD_PS)), "ps")
+                dut.rxd.value = 1
+                await Timer(int(b.bit_ps), "ps")
+            await cold_wait(b, what + " glitches", t35, band)
+            # 4. a character in the middle of the wait: no bus_idle until its EOF
+            await b.pulse_reset(3)
+            b.idle_r.clear()
+            b.clear()
+            await Timer(int(0.9 * t35), "ps")
+            sc = Script(b)
+            sc.char(rb())
+            await sc.run()
+            assert b.events and b.events[-1].type == 3, f"{what}: no EOF: {b.events}"
+            assert b.idle_r == [b.events[-1].t_ps], f"{what}: bus_idle rises {b.idle_r}, expected exactly one, at the EOF {b.events[-1].t_ps}"
+            # 5. on a quiet bus the line goes low: bus_idle follows the synchronized line at once (never high while rxd_s is low)
+            await ClockCycles(dut.clk, 5)
+            assert int(dut.bus_idle.value) == 1, f"{what}: bus_idle low on a quiet bus"
+            await Timer(int(random.uniform(1, PERIOD_PS)), "ps")
+            dut.rxd.value = 0
+            for _ in range(12):
+                await FallingEdge(dut.clk)
+                assert not (int(dut.rxd_s.value) == 0 and int(dut.bus_idle.value) == 1), f"{what}: bus_idle high while the synchronized line is low"
+            dut.rxd.value = 1
+    b.set_overrides(0, 0)
 
 
 # ---- glitches --------------------------------------------------------------------------------------------------------
@@ -679,7 +780,7 @@ async def rollover_collisions(dut):
     b.clear()
     cocotb.start_soon(count_rollovers())
     sc = Script(b)
-    for f in range(40):
+    for f in range(120):
         if f:
             sc.idle(t35 + band + 0.2 * t35)
         sc.frame([rb() for _ in range(random.choice([3, 4, 5, 6]))], gap_bits=0)

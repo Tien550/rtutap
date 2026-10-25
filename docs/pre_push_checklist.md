@@ -28,6 +28,10 @@ the user pushes (and again when something in it changes).
 - [ ] `git status` clean, nothing from `backups/`, `*.bin *.inc *.prg *.elf *.hex .pio/` staged (see `.gitignore`).
 - [ ] No CRLF in `*.v *.py *.sh Makefile *.yml` (`git ls-files --eol`).
 - [ ] `make mutate` green (it is part of `make test-full`).
+- [ ] `make prove-de` green (Yosys SAT proof that the DE pin of `tx_path` is 0 for every internal state unless `mode == ADAPTER`; part of
+  `make lint`, `make test` and `make test-full`). **CI: add it as its own step** next to `make lint` (needs `yosys` in the CI image: the
+  OSS CAD Suite has it) and keep it in the `make test-full` job; check that the suite's Yosys accepts `sat -seq 1 -prove` the same way as
+  the local 0.52 (`scripts/prove_de.sh` prints PROVEN / FAILED per mode and checks that mode 01 *can* drive DE, so a vacuous proof fails).
 - [ ] `make test-full` green with the seed printed in the log (a failing run prints `RTUTAP_SEED=<n>`).
 
 ## Open items to re-check

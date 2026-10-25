@@ -25,6 +25,8 @@ Paths relative to `D:\TT\AgRV_pio`. Priority: **P1** blocks a design decision fo
 | B4 | P2 | Does the board's LED/button map match `agrv2k_*/board.ve` (LED `GPIO4_1..4` = PIN_34..31)? `EX/dfu/dfu_usb.ve:5-11` uses different bits for the "AG32 demo board" | schematic |
 | B5 | P2 | Crystal frequency really 8 MHz (HSECLK) and RTC 32.768 kHz LSE fitted? | schematic |
 | B6 | P2 | 3.3 V logic level of the USB-serial adapter you own, and whether it exposes DTR/RTS to drive NRST/BOOT0 | bench |
+| B7 | P1 | **State of the AG32 pins mapped to FPGA outputs (RS-485 DE, TX) while the FPGA is unconfigured, during the CPU boot / configuration load and in reset** (floating? weak pull? driven?). The RTL guarantees DE = 0 only once configured (every register 0, pin gated by the mode register, `make prove-de`). Mitigation, to be designed into the PCB regardless of the answer: **DE pull-down (10 k … 47 k), DI pull-up** (docs/SPEC.md section 2, docs/tx_path.md section 1). Phase 7 firmware: enable the DE output pad only after the FPGA is configured | schematic + bench: scope on DE through power-on / reset / flashing (docs/hw_test.md section 1); pad defaults in the SDK are not documented in docs/ag32 |
+| B8 | P2 | MAX3485 driver-enable / disable times and the loop delay DI -> RO (they set `DE_TIMING` lead and tail; defaults lead 1 tick, tail 0, docs/auto_de.md) | datasheet (owner) + logic analyzer |
 
 ## C. Flow and tools
 
