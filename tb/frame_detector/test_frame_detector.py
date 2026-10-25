@@ -165,15 +165,21 @@ MUTANTS = [
     _mc("bus_idle_ignores_receiving", "assign bus_idle = quiet & ~in_frame & ~busy & ~valid & rxd_s;", "assign bus_idle = quiet & ~in_frame & ~valid & rxd_s;"),
     _mc("bus_idle_ignores_valid_clock", "assign bus_idle = quiet & ~in_frame & ~busy & ~valid & rxd_s;", "assign bus_idle = quiet & ~in_frame & ~busy & rxd_s;"),
     _mc("bus_idle_ignores_open_frame", "assign bus_idle = quiet & ~in_frame & ~busy & ~valid & rxd_s;", "assign bus_idle = quiet & ~busy & ~valid & rxd_s;"),
+    # registered counter enable (Phase 4.1): the counters pause / resume one clock after the line changes; the exact oracle models that clock
+    _mc("counter_enable_not_registered", "end else if (cnt_en_q) begin", "end else if (cnt_en) begin", "fixed"),
+    _m("counter_enable_registered_twice", [("reg         cnt_en_q, cold_clr_q;", "reg         cnt_en_q, cold_clr_q, cnt_en_q2;"),
+                                           ("cnt_en_q   <= cnt_en;", "cnt_en_q   <= cnt_en_q2;\n            cnt_en_q2  <= cnt_en;")], "fixed"),
+    # `cold_clear_not_registered` (clear on `cold & ~rxd_s` instead of the registered copy `cold_clr_q`) is an EQUIVALENT mutant: counting is gated by the
+    # equally delayed `cnt_en_q`, so clearing one clock earlier gives the same counter value and the same `quiet`. Not in the list (docs/frame_detector.md).
     # cold start (bus_idle false until t3.5 of silence has been seen since reset)
     _mc("cold_quiet_set_by_reset", "            quiet    <= 1'b0;", "            quiet    <= 1'b1;"),
     _mc("cold_quiet_not_cleared_by_reset", "            quiet    <= 1'b0;", "            quiet    <= quiet;"),
     _mc("bus_idle_ignores_quiet", "assign bus_idle = quiet & ~in_frame", "assign bus_idle = ~in_frame"),
-    _mc("cold_silence_never_completes", "(cold & cnt_en & ge35)", "1'b0"),
-    _mc("cold_uses_t15", "(cold & cnt_en & ge35)", "(cold & cnt_en & gt15)"),
-    _mc("cold_not_restarted_by_low", "end else if (cold & ~rxd_s) begin", "end else if (1'b0) begin"),
-    _mc("cold_quiet_not_set_by_eof", "if (eof_cond | (cold & cnt_en & ge35))", "if (cold & cnt_en & ge35)"),
-    _mc("cold_quiet_set_by_start_edge", "if (eof_cond | (cold & cnt_en & ge35))", "if (eof_cond | start_edge | (cold & cnt_en & ge35))"),
+    _mc("cold_silence_never_completes", "(cold & cnt_en_q & ge35)", "1'b0"),
+    _mc("cold_uses_t15", "(cold & cnt_en_q & ge35)", "(cold & cnt_en_q & gt15)"),
+    _mc("cold_not_restarted_by_low", "end else if (cold_clr_q) begin", "end else if (1'b0) begin"),
+    _mc("cold_quiet_not_set_by_eof", "if (eof_cond | (cold & cnt_en_q & ge35))", "if (cold & cnt_en_q & ge35)"),
+    _mc("cold_quiet_set_by_start_edge", "if (eof_cond | (cold & cnt_en_q & ge35))", "if (eof_cond | start_edge | (cold & cnt_en_q & ge35))"),
     _mc("cold_ignores_open_frame", "wire        cold   = ~quiet & ~in_frame;", "wire        cold   = ~quiet;"),
     _mc("line_low_long_never","line_low_long <= ~rxd_s & lge35;", "line_low_long <= 1'b0;"),
     _mc("line_low_long_sticky", "line_low_long <= ~rxd_s & lge35;", "line_low_long <= line_low_long | (~rxd_s & lge35);"),

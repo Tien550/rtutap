@@ -264,16 +264,19 @@ class Bench:
         self._trace_tasks = []
 
     # ---- exact oracle ------------------------------------------------------------------------------------------------
-    def gap_counts(self, valid_t, fall_t):
+    def gap_counts(self, valid_t, fall_t, late=False):
         """(g16, gus): the number of tick16 / tick_us the detector counted between the end of the character whose valid became
         visible at valid_t and the next character's falling edge at fall_t.
         char_end = the 7th tick16 visible at or after valid_t (valid is sampled by the edge one clock later, together with a
         tick16 of the same clock, which is tick #1). Counted: ticks visible after that one and up to e1, where e1 is the first
-        clock edge after the falling edge (the synchronizer then needs one more edge, rxd_s, to stop the counters)."""
+        clock edge after the falling edge (the synchronizer then needs one more edge, rxd_s, to stop the counters).
+        late=True: the counters stop one clock later (registered enable, Phase 4.1). That is the count the violation decision (t1.5) sees, because
+        it is taken at start_edge, one clock after the EOF decision (t3.5), which needs ~busy and so only sees the count up to e1."""
         i = bisect.bisect_left(self.t16, valid_t)
         assert i + 7 <= len(self.t16), "oracle: not enough tick16 samples after valid (trace started late?)"
         t_k7 = self.t16[i + 6]
-        e1 = clk_edge_after(fall_t, self.phase)
+        e1 = clk_edge_after(fall_t, self.phase) + (PERIOD_PS if late else 0)
+        t_k7 += PERIOD_PS                # registered enable: the counters resume one clock later, a tick visible in the first armed clock is not counted
         g16 = bisect.bisect_right(self.t16, e1) - bisect.bisect_right(self.t16, t_k7)
         gus = bisect.bisect_right(self.tus, e1) - bisect.bisect_right(self.tus, t_k7)
         return g16, max(gus, 0)

@@ -105,6 +105,9 @@ module frame_detector #(
     reg         quiet;                 // t3.5 of silence seen since reset (cold start), or an EOF
     wire        cold   = ~quiet & ~in_frame;       // cold start: no character yet (in_frame stays set from the first valid to the first EOF)
     wire        cnt_en = (armed | cold) & rxd_s & ~busy;
+    // The counters see cnt_en and the cold-start clear one clock late (timing, Phase 4.1): they pause / resume one clock after the line changes. A tick16 that
+    // falls in that clock is counted (or not) where it was not (or was) before: the gap count is still within +-1 counting unit of the true gap (ticks are >= 6 clocks apart).
+    reg         cnt_en_q, cold_clr_q;
     wire        ce_done = ce_pend & tick16 & (ce_n == 3'd1);
 
     wire ge35 = (l_o35 != 16'd0) ? (gus >= l_o35) : l_fixed ? (gus >= T35_FIXED_US) : (g16 >= t35_c);
@@ -152,6 +155,8 @@ module frame_detector #(
             l_o35    <= 16'd0;
             in_frame <= 1'b0;
             quiet    <= 1'b0;
+            cnt_en_q <= 1'b0;
+            cold_clr_q <= 1'b0;
             armed    <= 1'b0;
             ce_pend  <= 1'b0;
             ce_n     <= 3'd0;
@@ -175,6 +180,9 @@ module frame_detector #(
             any_gv   <= 1'b0;
             ovf      <= 1'b0;
         end else begin
+            cnt_en_q   <= cnt_en;
+            cold_clr_q <= cold & ~rxd_s;
+
             // configuration
             if (track) begin
                 l_x     <= {1'b0, par_en} + {1'b0, line_cfg[2]};
@@ -208,10 +216,10 @@ module frame_detector #(
                 g16    <= 11'd0;
                 gus    <= 16'd0;
                 ts_end <= ts;
-            end else if (cold & ~rxd_s) begin                // cold start: the silence restarts whenever the line is low (busy implies it)
+            end else if (cold_clr_q) begin                   // cold start: the silence restarts whenever the line is low (busy implies it)
                 g16    <= 11'd0;
                 gus    <= 16'd0;
-            end else if (cnt_en) begin
+            end else if (cnt_en_q) begin
                 if (tick16 && g16 != 11'h7FF)   g16 <= g16 + 11'd1;
                 if (tick_us && gus != 16'hFFFF) gus <= gus + 16'd1;
             end
@@ -233,7 +241,7 @@ module frame_detector #(
             eof_r   <= eof_cond;
             if (eof_cond)
                 in_frame <= 1'b0;
-            if (eof_cond | (cold & cnt_en & ge35))               // first EOF, or t3.5 of silence from reset
+            if (eof_cond | (cold & cnt_en_q & ge35))               // first EOF, or t3.5 of silence from reset
                 quiet <= 1'b1;
 
             if (valid) begin

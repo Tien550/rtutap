@@ -33,13 +33,18 @@ backups/                           flash dumps from the board — git-ignored, N
 ## Simulation (WSL Ubuntu; details: docs/ag32/SIM_FLOW.md)
 
 - Run from Windows: `.\scripts\wsl-make.ps1 test` (or `check`, `lint`, `test-<module>`, `synth`). Build output lives in `~/.cache/rtutap` inside WSL, never on `/mnt/d`.
-- **`make test` is the everyday gate; at every phase gate also run `make test-full`** (CI only runs after the user pushes). Failures print the seed; repeat with `RTUTAP_SEED=<n>`.
+- **`make test` is the everyday gate.** A phase gate runs `make test` plus `make mutate-<module>` / `test-<module>` **only for the modules added or changed in that phase**; the full `make test-full` (all tests + all mutants) runs only **at the end of Phase 5 and before the first push** (CI only runs after the user pushes). Failures print the seed; repeat with `RTUTAP_SEED=<n>`.
   `make prove-de` (Yosys SAT proof that the DE pin of `tx_path` is 0 outside ADAPTER mode for every internal state) is part of `make lint`, `make test` and `make test-full`; **never put logic between `tx_path.de` and the pin**, and re-run it on any change of the DE gate or the mode path.
 - **Mutation check, required for every RTL module:** damage the RTL on purpose (wrong polynomial/order/sense, off-by-one tick, ignored flag, state not
   held, ...) and the module's tests must fail on every mutant. Mutants live in `tb/<module>/test_<module>.py` (pytest marker `mutation`, helper
   `tb/common/mutate.py`); run `make mutate` (all) / `make mutate-<module>`; `make test-full` runs them, `make test` does not. A mutant that survives is
   **reported** (and the test strengthened), never weakened or dropped. Keep the mutant → caught-by table in the module's doc under docs/.
 - Repo files are LF (`.gitattributes`, `core.autocrlf=false`): don't write CRLF into `*.v *.py *.sh Makefile *.yml`.
+
+## Process speed-ups (user decision, 2026-10-25)
+
+- **Plan approval is only needed** when a plan touches bus safety, changes SPEC or event_format, defines the register map, or reopens a finished module. Otherwise write a short plan in the phase report and proceed.
+- **Order after Phase 5:** a *minimal* Phase 7 first (sniff-only, events over UART0/COM17, to see real bus traffic early), then Phase 6 (host package), then the full Phase 7 (USB CDC, adapter mode, pins).
 
 ## Records
 

@@ -37,10 +37,30 @@ The native numbers are *higher* than the generic ones for the two big modules be
 - **LUT4:** variant 31 uses 1079 / 2112 = **51.1 %** (Supra: 1086 = 51.4 %). Gate ≤ 70 % = 1478: **399 LUT4 left** for `event_fifo` (small: the storage is block RAM), `regs`, the platform wrapper (bridge + register file are already in the 64 of the baseline) and growth. Hard limit 2112: 1033 left.
 - **FF:** 685 / 2112 (32 %).
 - **M9K:** 1 of 4 used (TX FIFO, confirmed as one block in the real flow); Phase 5 event FIFO option B (256 × 64) takes 2 → 3 of 4, option A (256 × 36) 1 → 2 of 4. The block-RAM budget plan stands.
-- **Fmax — NOT met yet:** the complete Phase 1–4 design reaches **99.95 MHz** (slack −0.005 ns) against the 100 MHz constraint and the Phase 7 sign-off gate is ≥ 110 MHz. History: the first run of variant 31 gave **71.8 MHz**; the critical path was `exp_pend` → `echo_bad` (8-bit compare) → `halt` → `feed` → `accept` → CRC XOR network. Fixed in the RTL: the CRC folds from a registered strobe / byte (`fold_*`, +10 FF) and `echo_bad` is no longer in `halt` (the echo arrives ≥ 5 tick16 before the character ends, `abort_p` is registered from it). The remaining worst path is `uart_rx.rx_s2` → the clock-enable of the frame_detector gap counters (the Phase 3 `cnt_en` logic plus the cold-start clear). Placement noise between variants is ±10 MHz (variant 15 alone: 110.9 MHz before, 116.7 MHz after an unrelated change). **Open item for Phase 7 / the integration:** register `rxd_s & ~busy` for the counter enable (or pipeline the gap-counter compare) and re-measure on the complete design incl. regs and event FIFO; do not count on the 110 MHz gate being met without it. The simulation does not model timing.
+- **Fmax — NOT met yet (post-placement figure; see "Phase 4.1 re-measurement" for post-routing, 3 seeds):** the complete Phase 1–4 design reaches **99.95 MHz** (slack −0.005 ns) against the 100 MHz constraint and the Phase 7 sign-off gate is ≥ 110 MHz. History: the first run of variant 31 gave **71.8 MHz**; the critical path was `exp_pend` → `echo_bad` (8-bit compare) → `halt` → `feed` → `accept` → CRC XOR network. Fixed in the RTL: the CRC folds from a registered strobe / byte (`fold_*`, +10 FF) and `echo_bad` is no longer in `halt` (the echo arrives ≥ 5 tick16 before the character ends, `abort_p` is registered from it). The remaining worst path is `uart_rx.rx_s2` → the clock-enable of the frame_detector gap counters (the Phase 3 `cnt_en` logic plus the cold-start clear). Placement noise between variants is ±10 MHz (variant 15 alone: 110.9 MHz before, 116.7 MHz after an unrelated change). **Open item for Phase 7 / the integration:** register `rxd_s & ~busy` for the counter enable (or pipeline the gap-counter compare) and re-measure on the complete design incl. regs and event FIFO; do not count on the 110 MHz gate being met without it. The simulation does not model timing.
 
 ## Notes
 
 - The wrapper keeps the same register file in every variant, so the baseline (64 LUT4 / 145 FF) is common; baud_gen is only alive from variant 3 on (`uart_rx` needs `tick16`).
 - Phase 1 numbers for comparison (docs/uart.md): baud_gen + uart_rx + uart_tx ≈ 135 LUT4 / 108 FF.
 - To repeat: `.\platform\ag32\trial\ag32_rtl_synth\run_synth.ps1` (all variants, ~8 min) or `-Variants 15,31`. The script restores `VARIANT = 31` in the wrapper when it ends.
+
+## Phase 4.1 re-measurement (registered gap-counter enable, 3 seeds)
+
+Change: `frame_detector` registers `cnt_en` and the cold-start clear once (docs/frame_detector.md, "Phase 4.1"); frame_detector tests green, 101 / 101 mutants caught.
+`run_synth.ps1 -Seeds 666,1,2` re-runs only the Supra P&R for seeds 1 and 2 (`af_run --mode NATIVE -X "set SEED n"`; 666 is the flow's own seed). **From here on the Fmax column is the final post-routing value**
+(the Phase 4 table above quoted the first, post-placement line of the report; post-routing is the real result: e.g. variant 31 of the Phase 4 run was 99.95 MHz post-placement).
+
+| Variant | LUT4 | FF | Supra LUT / Reg | M9K | Post-routing Fmax, seeds 666 / 1 / 2 | min / typical |
+|---|---|---|---|---|---|---|
+| 15 (… + frame_detector) | 673 | 467 | 679 / 467 | 0 | 131.4 / 125.7 / 125.2 MHz | 125.2 / 125.7 |
+| 31 (Phase 1–4 complete) | **1070** | **687** | 1077 / 687 | 1 | 109.1 / 106.0 / 100.6 MHz | **100.6 / 106.0** |
+
+Result: the detector alone is now well above the 110 MHz target (125–131 MHz, was 111–117). **The complete design is not yet at ≥ 110 MHz: min 100.6, typical 106.0, best 109.1 MHz.**
+LUT4 1070 (was 1079): −9 from the removed combinational enable; the CRC change of Phase 4 stays.
+
+**Critical path (report only, nothing else changed yet):** in all three seeds the worst setup path ends in the wrapper's observer `ev_x`, not in a design register:
+`frame_detector.eof_r / p_byte` (seed 2: `tx_path.done_ts[28]`) → combinational event-word mux (`ev_word_m`: detector word, TX_DONE word, rollover word) → 64-bit XOR fold → `ev_x_reg`
+(slack +0.84 / +0.57 / +0.06 ns at 100 MHz, data path 8.4 / 8.7 / 9.2 ns). That is the trial wrapper's "keep every event bit alive" logic — a 64-input XOR behind a 3:1 word mux in one clock — and **it does not exist in the product**: Phase 5 registers the merged event
+(push register, docs/phase5_plan.md §2) before the FIFO. So the 100–109 MHz is a floor set by the measurement harness; the design's own worst path is below it and is unknown until the harness stops being the limit.
+Proposed next step (needs your OK because you asked to report before changing anything else): pipeline the observer in `rtl_synth_ip.v` (register the merged word, XOR in two stages) and re-run the 3 seeds; if the design then still misses 110 MHz, report its real critical path. Otherwise measure the real thing at the end of Phase 5 (registered push, real FIFO).

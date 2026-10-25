@@ -109,8 +109,9 @@ async def run_items(b, first, items, what, first_cfg=None):
     decisions, counts = [], []
     for j in range(1, len(chars)):
         g16, gus = b.gap_counts(b.t_valid[j - 1], chars[j].start)
+        l16, lus = b.gap_counts(b.t_valid[j - 1], chars[j].start, late=True)
         (u15, n15), (u35, n35) = b.count_thresholds(chars[j - 1].cb)
-        g15, g35 = (g16 if u15 == "t16" else gus), (g16 if u35 == "t16" else gus)
+        g15, g35 = (l16 if u15 == "t16" else lus), (g16 if u35 == "t16" else gus)
         new = g35 >= n35
         decisions.append((new, g15 > n15 and not new))
         counts.append((g15, g35))
@@ -518,7 +519,7 @@ async def cold_bench(dut, par, stop2):
 def cold_expected(b):
     """Exact time bus_idle must rise: the T-th tick of the t3.5 unit (tick16 or us) counted from the last activity, plus two clocks
     (counter -> quiet flop -> bus_idle). Ticks visible from the clock where cnt_en is visible count (t_k >= end of activity)."""
-    ea = max([b.origin_ps] + b.act_end)
+    ea = max([b.origin_ps] + b.act_end) + PERIOD_PS             # the registered enable resumes the counters one clock later
     unit, n = b.count_thresholds()[1]
     src = b.t16 if unit == "t16" else b.tus
     i = bisect.bisect_left(src, ea)

@@ -138,6 +138,22 @@ loss is possible).
 - Redundancy removed instead of tested: `viol_l` has no `~ge35` term (a gap ≥ t3.5 has already cleared `in_frame` when the start edge is seen).
 - Mid-frame changes of `line_cfg` / `baud_inc` are only checked for safety (one EOF per frame, nothing lost), not for meaning.
 
+**Equivalent mutants (cannot be killed, deliberately not in the list):**
+- `cold_clear_not_registered` (Phase 4.1): clearing the cold-start counters on `cold & ~rxd_s` instead of the registered `cold_clr_q`. Counting is gated by the equally delayed `cnt_en_q`, so clearing one clock earlier
+  leaves the same counter value and the same `quiet` (the clear and the count are never both effective in the clock where they differ). The registered form is kept because it takes `rxd_s` off the wide clear path.
+- `CHAR_END_TICKS - 1` branch: see the first bullet above.
+
+## Phase 4.1: registered counter enable (timing)
+
+The native Supra run of the Phase 1–4 design (docs/synth_native.md) put the worst path at `uart_rx.rx_s2` → clock-enable of the gap counters (`cnt_en = (armed | cold) & rxd_s & ~busy`, fan-out 11 + 16 flops + cold-start clear).
+`cnt_en` and `cold & ~rxd_s` are therefore registered once (`cnt_en_q`, `cold_clr_q`) and the counters use the registered copies.
+
+- **Latency:** the counters pause one clock later after the line goes low (they count a tick that is visible in that clock) and resume one clock later after `char_end` (a tick visible in the first armed clock is not counted).
+  The 1-clock shifts act on tick16 (≥ 6 clocks apart in the matrix) and tick_us (12 … 100 clocks apart), so a count changes by **at most one counting unit, and only when a tick falls exactly in that clock** — inside the existing ± 1 unit quantization
+  of the gap (the count is already within ±1 unit of the true gap because `char_end` is on the tick16 grid). The EOF decision (t3.5) needs `~busy`, so it still sees the count up to the old stop point; the violation decision (t1.5) is taken at `start_edge`
+  and sees the count one clock later. The exact oracle (`gap_counts`) models both (`late=True` for t1.5) and the resume clock; the cold-start test expects `bus_idle` one clock later.
+- **Tests:** unchanged otherwise; mutants `counter_enable_not_registered` and `counter_enable_registered_twice` (both caught by `gap_thresholds_exact`, `register_overrides`, profile `fixed`, where a tick_us comes every 12 clocks).
+
 ## Mutation check (`make mutate-frame_detector`)
 
 99 damaged copies of the RTL (90 from Phase 3 + 9 for the cold-start rule `quiet`, Phase 4), each built into the testbench of the profile that must catch it (`char`: 12 MHz / 19200 baud; `fixed`: 12 MHz / 38400 baud; `volume`: 12 MHz / 115200, 4094 … 4100-byte frames), the
