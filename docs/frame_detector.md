@@ -113,6 +113,9 @@ plus 19200 / 38400 / 115200 at all three clocks (11 cells), the volume cell (12 
 | `make test-full` = 161 tests + `make mutate` (all 6 modules, 159 mutants), end of Phase 3 | 1348 s = 22.5 min (tests 12 min 08 s, mutation 10 min 18 s) |
 | **`make test-full` = 182 tests + `prove-de` + `make mutate` (all 8 modules, 274 mutants), end of Phase 4** | **1810 s = 30.2 min** (tests 14 min 17 s, mutation 15 min 49 s; budget 35 min) |
 | `make mutate-auto_de` (25 mutants) / `mutate-tx_path` (81) | 110 s / 511 s wall (inside the full run) |
+| **End of Phase 5**: `make test-full` tests (196 tests incl. event_fifo, regs, rtutap_core; the 12 MHz / 1200 baud core cell alone 1094 s) | 1807 s = 30 min |
+| **End of Phase 5**: `make mutate` (all 11 modules, 8 + 39 + 42 + 66 mutants more than Phase 4) | 1625 s = 27 min (frame_detector 1096 s and rtutap_core 1122 s run in parallel) |
+| **Phase 5 gate in total** | **≈ 57 min against the 35 min budget: reported to the user before any trimming** |
 
 Where the time goes: the simulator runs 10 ms (100 MHz) … 100 ms (12 MHz) of simulated time per wall second, and a 1200-baud t3.5 alone is 32 ms. The exhaustive sweeps (all 6
 parity/stop combos, all override cases, 1/3-unit steps plus clock-by-clock plus random probes) therefore run in the 12 MHz cells from 9600 baud up; the 1200-baud and 48 / 100 MHz cells run one

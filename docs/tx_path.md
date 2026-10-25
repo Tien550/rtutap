@@ -131,7 +131,7 @@ timestamps are *not* strictly non-decreasing across this pair (event_format.md).
 
 ## 9. Mutation check (`make mutate-tx_path`: 12 MHz / 115200, Verilator; the gate mutants also go through the SAT proof)
 
-**81/81 caught (wall 511 s, 5 workers)**; the 6 `gate_*` mutants are also rejected by the SAT proof (`test_prove_de_mutants`), which accepts the others (it proves a property of the gate only).
+**83/83 caught** (81 in the Phase 4 run; `nonempty_flag_not_set` and `nonempty_flag_not_cleared_by_flush` were added in Phase 5 when the FIFO count compare became a flag; the latter first **survived**, the test `fifo_and_commands` was strengthened with a send after a flush; the baseline and the 4 mutants around the flag were re-run); the 6 `gate_*` mutants are also rejected by the SAT proof (`test_prove_de_mutants`), which accepts the others (it proves a property of the gate only).
 
 | Mutant | Caught by |
 |---|---|
@@ -156,6 +156,8 @@ timestamps are *not* strictly non-decreasing across this pair (event_format.md).
 | `flush_ignored` | fifo_and_commands |
 | `flush_while_pending` | fifo_and_commands |
 | `fifo_kept_after_frame` | frame_content, long_frames, crc_append, mode_switch_mid_frame, waits_for_idle, bus_busy_during_lead, own_tx_window, collision_detect, tx_done_event, abort_everywhere, fifo_and_commands, loopback_frames, short_t35_vs_tail |
+| `nonempty_flag_not_set` | send_checked users: frame_content, crc_append, ... (a frame is refused as empty) |
+| `nonempty_flag_not_cleared_by_flush` | fifo_and_commands (send after flush is refused) |
 | `sticky_flags_kept_after_frame` | tx_done_event, fifo_and_commands |
 | `crc_high_byte_first` | frame_content, long_frames, crc_append, mode_switch_mid_frame, power_up_and_reset, waits_for_idle, cold_start_waits_t35, bus_busy_during_lead, tx_done_event, abort_everywhere, fifo_and_commands, loopback_frames, short_t35_vs_tail |
 | `crc_never_cleared` | frame_content, crc_append, mode_switch_mid_frame, power_up_and_reset, waits_for_idle, bus_busy_during_lead, tx_done_event, abort_everywhere, loopback_frames, short_t35_vs_tail |

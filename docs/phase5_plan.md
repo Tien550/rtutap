@@ -1,6 +1,23 @@
 # Phase 5 plan — event_fifo, regs, rtutap_core
 
-Status: **plan, awaiting approval** (it defines the register map, CLAUDE.md "plan approval" rule). Written 2026-10-25 after Phase 4 / 4.1.
+Status: **approved 2026-10-25 with changes (see "Approval and decisions"), implemented. Results: docs/event_fifo.md, docs/registers.md, docs/rtutap_core.md, docs/synth_native.md.** Original text of the plan follows.
+
+### Approval and decisions (user, 2026-10-25)
+
+- E1 register map approved with: config read-back cut now (BAUD_CFG, TIMING, DE_TIMING read 0), **DROP_COUNT 16 bit saturating**, OVERFLOW timestamp kept (no event_format change), VERSION and read-only CLK_HZ in the map, the DE proof also covers `CTRL.run = 0`, final map in docs/registers.md. Later in the phase: EVENT_COUNT cut (STATUS.ev_nonempty), TS_HI latch kept.
+- E2 `CTRL.run` approved. E3 option B (256 × 64) kept. E4 approved: tb reference decoder now; the `host/` decoder must pass the same dumps in Phase 6, then decide about the tb decoder. E6: minimal Phase 7 targets a 9600-baud bus with UART0 at 115200, try higher rates on the DAP-Link COM port and record the maximum; Phase 6 TODO (compact per-frame record) is in the SPEC.
+- Process: native synthesis (3 seeds) as soon as the core synthesizes, before the full test set; timing sign-off = all 3 seeds meet 100 MHz and min Fmax ≥ 105 MHz, fallback = lower SYSCLK; the full `make test-full` runs at the end of Phase 5.
+
+### Deviations found while implementing
+
+1. `nonempty` of `event_fifo` is delayed by one clock (the RAM read register lags the write), found by the FIFO model test; the read protocol needs a new read to start 3 clocks after the previous one (the APB protocol guarantees it).
+2. EVENT_LO / HI read through a 32-bit hold register loaded in the setup cycle (the M9K output register is hard-wired off in the flow); no wait state, no LUTs.
+3. The register decode had an address-mask bug (EVENT_HI) that the register tests found; the earlier native numbers (1356 LUT4) were superseded by the final measurement (1422 LUT4, 106.2 MHz min).
+4. TIMING / DE proof: `scripts/prove_de.sh core` proves the gate for `run = 0` and `1` and all modes.
+
+---
+
+(original plan:) (it defines the register map, CLAUDE.md "plan approval" rule). Written 2026-10-25 after Phase 4 / 4.1.
 Inputs: SPEC §3 items 9–11 and §6 Phase 5, docs/event_format.md, docs/timestamp.md (event merge), docs/tx_path.md (interface, mode encoding),
 docs/synth_native.md (measured budget), docs/ag32/CPU_FPGA_INTERFACE.md (AHB→APB window, level `local_int`).
 

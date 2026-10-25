@@ -1,0 +1,103 @@
+# rtutap_core
+
+Source: `rtl/rtutap_core.v` (wires `baud_gen`, `uart_rx`, `timestamp`, `frame_detector`, `tx_path`, `event_fifo`, `regs`). Tests: `tb/rtutap_core/` (`core_top.v` = the core on a modelled RS-485 pair, `tb_rtutap_core.py`).
+Register map: [registers.md](registers.md) (normative). Plan and decisions: [phase5_plan.md](phase5_plan.md). Native synthesis: [synth_native.md](synth_native.md).
+
+```text
+ rs485_rxd ─► uart_rx ─► frame_detector ─┐
+ timestamp (TS_ROLLOVER) ────────────────┼─► merge (AND-OR, grants) ─► event_fifo (256×64, 2 M9K) ─► regs ─► EVENT_LO / HI
+ tx_path (TX_DONE) ──────────────────────┘                                    └─ dropped ─► frame_detector.ev_dropped
+ regs ─► TX_FIFO / TX_CTRL ─► tx_path ─► uart_tx + auto_de ─► rs485_txd, rs485_de        regs ─► irq[1:0]
+```
+
+## Ports
+
+| Port | Meaning |
+|---|---|
+| `CLK_HZ` (parameter) | Core clock in Hz (default 100 MHz); read back through the CLK_HZ register. |
+| `clk`, `rst` | Synchronous active-high reset of the whole core. |
+| `rs485_rxd`, `rs485_txd`, `rs485_de` | The transceiver pins. **`rs485_de` is `tx_path.de` with nothing in between** (the platform wrapper must not add logic). `/RE` of the transceiver stays enabled (SPEC §2). |
+| `addr[3:0]`, `wdata`, `we`, `re`, `rdata`, `ready` | Register bus, protocol in registers.md (APB mapping: pready = ready, one wait state per read). |
+| `irq[1:0]` | Level interrupts: events available, fault (registers.md). |
+
+## Structure and rules
+
+- **`CTRL.run`**: `core_rst <= rst | ~run` (registered); everything except `regs` is in that reset, i.e. with `run = 0` the detector, `tx_path`, UART, timestamp and both FIFOs are held in reset: no events, the timestamp stays 0, a send command does nothing. `bus_idle`
+  (hence any transmission) waits for t3.5 of silence after `run` rises, measured with the configuration written before (cold start, frame_detector.md).
+- **Mode seen by `tx_path`** is `mode_eff = run ? CTRL.mode : SNIFF` (combinational AND of register flops). The DE gate inside `tx_path` is `de_core & (mode_eff == ADAPTER)`. **`make prove-de`** proves `rs485_de == 0` for every internal state unless `CTRL.mode == ADAPTER` and `run == 1` (all modes with
+  `run = 0`/`1`, `mode 01` with `run = 0`); the mutants of this gate go through the proof too.
+- **LOOPBACK** (mode 10): the receiver input is `tx_path.txd` instead of `rs485_rxd`; the DE gate keeps the pin low.
+- **Event merge:** `frame_detector` > TX_DONE > TS_ROLLOVER by the grants (`tx.ev_grant = ~det_v`, `ts.ev_grant = ~det_v & ~tx_v`, docs/timestamp.md), so the three valids are mutually exclusive and the words are gated and ORed (no mux): one push per clock into `event_fifo`.
+  OVERFLOW events are made inside `event_fifo`.
+- Clock domains: one (`clk`). No tri-states, no vendor primitives.
+
+## Tests (`make test-rtutap_core`; cells (CLK_HZ, baud, parity, stop): fast = (12 MHz, 9600, E, 1), (12 MHz, 115200, N, 1), (12 MHz, 38400, O, 2) on Verilator; smoke = (12 MHz, 19200, E, 1) on Icarus; full adds (48 MHz, 38400), (100 MHz, 9600 / 115200), (12 MHz, 19200 N2 / 1200 E1))
+
+Everything goes through the register bus (the way firmware will). Events are read with EVENT_LO / EVENT_HI by a collector coroutine, written to `~/.cache/rtutap/reports/core_<test>_<clk>kHz_<baud>.txt` (one 64-bit word per line), and decoded by the reference decoder `tb/common/evdecode.py`.
+**The `host/` decoder (Phase 6) must decode the same dumps; whether the tb decoder stays as a cross-check is decided then.**
+
+| Test | What it checks |
+|---|---|
+| `registers_and_cold_start` | VERSION, CLK_HZ, reset state with `run = 0` (STATUS 0, timestamp stays 0), `run` starts the timestamp, first `bus_idle` t3.5 after `run`, CTRL / LINE_CFG read-back, STATUS.run |
+| `sniff_modbus_traffic` | request / response transactions with random function codes, turnaround 1.2 … 3 × t3.5, injected bad CRC / parity error / stop-bit error / short frame / gap violation: decoded frames = what the bus model sent (data, crc_ok, EOF and BYTE flags, counts), SOF / EOF timestamps within the quantisation, response time, no TX activity, DROP_COUNT 0 |
+| `adapter_send_and_response` | ADAPTER: FIFO bytes + `send` (with and without `append_crc`) → wire bytes (CRC low byte first), DE lead / tail as programmed (6 / 4 ticks), STATUS before / after send, own frames with `own_tx` on every BYTE, TX_DONE (flags 0, aux = length), the remote response decoded as a normal frame |
+| `adapter_abort_collision_and_echo` | TX_CTRL abort while the bus is busy (TX_DONE aborted, DE never rose), echo muted: `echo_missing` + aborted after one character, the same with `CTRL.echo_off`: complete, no flags; a remote character on top of our frame: collision + aborted |
+| `loopback_mode` | LOOPBACK: own frame with valid CRC and TX_DONE through the internal loop, DE pin low, remote traffic ignored |
+| `overflow_with_slow_reader` (baud ≥ 19200) | a 300-byte frame passes while nobody reads: FIFO full, drops counted (DROP_COUNT, STATUS.ev_overflow, irq[1]); after the reader resumes the OVERFLOW event sits at the hole (aux = DROP_COUNT), events before / after are exact, `EOF.overflow_in_frame`, W1C of the flag, DROP_COUNT clear, the next frame is intact |
+| `interrupts_and_line_low` | irq[0] follows `ev_nonempty`, drains to 0; a bus held low > t3.5: STATUS.line_low_long and irq[1], both fall on release; the held-low line is one break character |
+| `run_gating_and_reconfiguration` | `run = 0` empties the event FIFO and blocks bus traffic and commands even in ADAPTER; `run = 0` during a frame drops DE within a few clocks; another line format + `run = 1` works from a clean cold start |
+| `mode_safety_through_registers` | SNIFF, reserved mode, LOOPBACK: hammering FIFO / send / abort / flush / CTRL (also `run = 0` with ADAPTER selected) never raises DE (txd stays idle outside LOOPBACK); the per-clock DE monitor on `mode_eff` runs in **every** test |
+| `timing_override_registers` | TIMING register: T35 override keeps characters 1.5 × t3.5 apart in one frame and splits at the overridden value; T15 override flags a gap the automatic value would not |
+| `event_grant_priority_at_the_core` | a pending TX_DONE and a pending TS_ROLLOVER are forced (deposit) in the clock where the detector emits SOF / BYTE / EOF: detector events intact, TX_DONE then TS_ROLLOVER, once each |
+| `power_up_without_reset` | every register of every module 0 and no reset pulse: DE low, txd high, no irq, configuration and `run` work, a frame is received |
+| `test_prove_de_core` | `scripts/prove_de.sh core` |
+
+## Mutation check (`make mutate-rtutap_core`: whole bench in the cell (12 MHz, 38400, O, 2), Verilator; the DE-gate mutants also go through the SAT proof)
+
+**39/39 caught (wall 1122 s, 6 workers)**. The five `mode_eff_*` mutants (and the DE gate of every other mode) are also rejected by the SAT proof (`test_prove_de_core_mutants`).
+
+| Mutant | Caught by |
+|---|---|
+| `mode_eff_ignores_run` | run_gating_and_reconfiguration, mode_safety_through_registers |
+| `mode_eff_run_inverted` | adapter_send_and_response, adapter_abort_collision_and_echo, loopback_mode, run_gating_and_reconfiguration |
+| `mode_eff_always_adapter` | loopback_mode, run_gating_and_reconfiguration, mode_safety_through_registers |
+| `mode_eff_reserved_is_adapter` | mode_safety_through_registers |
+| `mode_eff_loopback_is_adapter` | loopback_mode, mode_safety_through_registers |
+| `run_does_not_reset_core` | registers_and_cold_start, run_gating_and_reconfiguration |
+| `loopback_uses_reserved_code` | loopback_mode |
+| `loopback_never` | loopback_mode |
+| `loopback_always` | sniff_modbus_traffic, adapter_send_and_response, adapter_abort_collision_and_echo, overflow_with_slow_reader, interrupts_and_line_low, run_gating_and_reconfiguration, timing_override_registers, event_grant_priority_at_the_core, power_up_without_reset |
+| `echo_check_inverted` | adapter_abort_collision_and_echo |
+| `abort_and_flush_swapped` | adapter_abort_collision_and_echo |
+| `append_crc_always` | adapter_send_and_response |
+| `append_crc_never` | adapter_send_and_response, adapter_abort_collision_and_echo, loopback_mode |
+| `receiver_line_cfg_zero` | sniff_modbus_traffic, adapter_send_and_response, adapter_abort_collision_and_echo, loopback_mode, run_gating_and_reconfiguration, timing_override_registers |
+| `transmitter_line_cfg_zero` | adapter_send_and_response, adapter_abort_collision_and_echo, loopback_mode, run_gating_and_reconfiguration |
+| `t15_t35_overrides_swapped` | timing_override_registers |
+| `detector_baud_zero` | registers_and_cold_start, sniff_modbus_traffic, interrupts_and_line_low |
+| `de_lead_tail_swapped` | adapter_send_and_response |
+| `own_tx_not_connected` | adapter_send_and_response, loopback_mode |
+| `ev_dropped_not_connected` | overflow_with_slow_reader |
+| `txd_pin_stuck_high` | adapter_send_and_response, adapter_abort_collision_and_echo, loopback_mode, run_gating_and_reconfiguration |
+| `tx_ignores_bus_idle` | adapter_abort_collision_and_echo |
+| `merge_detector_word_ungated` | adapter_send_and_response, adapter_abort_collision_and_echo, loopback_mode, event_grant_priority_at_the_core |
+| `merge_tx_word_ungated` | sniff_modbus_traffic, adapter_send_and_response, adapter_abort_collision_and_echo, loopback_mode, overflow_with_slow_reader, interrupts_and_line_low, run_gating_and_reconfiguration, timing_override_registers, event_grant_priority_at_the_core, power_up_without_reset |
+| `merge_misses_rollover` | event_grant_priority_at_the_core |
+| `merge_misses_tx_done` | adapter_send_and_response, adapter_abort_collision_and_echo, loopback_mode, event_grant_priority_at_the_core |
+| `rollover_grant_ignores_tx_done` | event_grant_priority_at_the_core |
+| `rollover_grant_always` | event_grant_priority_at_the_core |
+| `tx_done_grant_always` | event_grant_priority_at_the_core |
+| `timestamp_not_in_reset_with_run` | registers_and_cold_start |
+| `event_fifo_not_in_reset_with_run` | run_gating_and_reconfiguration |
+| `drop_count_not_connected` | overflow_with_slow_reader |
+| `pop_not_connected` | sniff_modbus_traffic, adapter_send_and_response, adapter_abort_collision_and_echo, loopback_mode, overflow_with_slow_reader, interrupts_and_line_low, run_gating_and_reconfiguration, timing_override_registers, event_grant_priority_at_the_core, power_up_without_reset |
+| `drop_clear_not_connected` | overflow_with_slow_reader |
+| `timestamp_register_stuck` | registers_and_cold_start |
+| `line_low_not_connected` | interrupts_and_line_low |
+| `tx_state_not_connected` | adapter_send_and_response |
+| `tx_fifo_count_not_connected` | adapter_send_and_response |
+| `bus_idle_not_in_status` | all 12 tests |
+
+## Synthesis
+
+Native (Supra) numbers of the whole core: [synth_native.md](synth_native.md); generic Yosys: `make synth`.

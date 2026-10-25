@@ -118,3 +118,16 @@ it adds no wait state (the head half is captured in cycle T from the RAM output 
 Placement noise between seeds is ±7 MHz; a future change that moves the minimum below 105 MHz triggers this check again (and then the lower-SYSCLK fallback above, not more RTL work).
 
 **Does the 1356 / 1441 figure include the Phase 7 AHB/APB wrapper?** Yes for the part that costs logic: the trial wraps the core in the *same reference `ahb2apb` bridge* the product will use (generic Yosys: 24 LUT4 / 113 FF; CLAUDE.md: bridge + register file 69 LUT4) plus a reset synchronizer (2 FF) and one wrapper register that exposes the pins (≈ 8 LUT4). The Phase 7 wrapper adds only wiring: APB → `we/re/addr/wdata` (about 3 LUT4, already in the trial), `irq` → `local_int[1:0]`, pin names in the `.ve`, `resetn` → `rst` synchronizer (already in the trial). **Estimate for the real Phase 7 wrapper: +0 … +10 LUT4 beyond the figure above**, i.e. ≈ 1356 – 1366 LUT4 (64 – 65 %), still ≥ 110 under the gate. The USB CDC / UART link logic is firmware, not FPGA logic.
+
+## Phase 5, final measurement (end of Phase 5: complete RTL, tests written)
+
+Same flow (`ag32_core_synth`, bridge + `rtutap_core`, build only, 3 seeds, post-routing). Differences to the "after the timing fixes" run: `regs` got the read-select fix found by the register tests (EVENT_HI aliases the hold register: `raddr`), `event_fifo` exports
+`nonempty` one clock later than its internal flag (so `head` is valid when it rises), and the register decode is now correct for all addresses (the earlier 1356 LUT4 was measured on a version in which the odd registers were mis-decoded, which made the select logic smaller). Treat the earlier number as superseded.
+
+| | LUT4 | FF | Supra LUT / Reg | M9K | Post-routing Fmax, seeds 666 / 1 / 2 | min / typical |
+|---|---|---|---|---|---|---|
+| bridge + `rtutap_core` | **1422** (67.3 % of 2112; gate ≤ 1478, 56 left) | 952 | 1431 / 952 | 3 | **107.8 / 118.4 / 106.2 MHz** | **106.2 / 107.8** |
+
+**Sign-off (CLAUDE.md): all 3 seeds meet 100 MHz and the minimum is ≥ 105 MHz → met (106.2 MHz, margin 1.2 MHz).** LUT4 ≤ 70 % → met (margin 56 LUT4 = 2.7 %).
+Worst paths per seed (post-routing, slack at 100 MHz): seed 666 `core_rst` → clock-enable group (+0.72 ns), seed 1 `uart_rx.recv` → `tx_path.ph[2]` (+1.55 ns), seed 2 `tx_path.exp_byte[2]` → `abort_p` (+0.58 ns). The margins are thin: **any further growth of the core (or the Phase 7 platform wrapper beyond the +0 … 10 LUT4 estimate) re-opens this check**; the lower-SYSCLK fallback above is the agreed answer if it fails.
+Generic Yosys (`make synth`): `rtutap_core` 1294 LUT4 / 895 FF / 2 memories, `event_fifo` 165 / 122, `regs` 148 / 214, `tx_path` 474, `frame_detector` 380.

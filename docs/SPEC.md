@@ -208,6 +208,8 @@ baud ∈ {1200, 9600, 19200, 38400, 115200}, unless noted.
    Phase 5 consumers: mode encoding 00 SNIFF (reset) / 01 ADAPTER / 10 LOOPBACK / 11 reserved; registers TX_FIFO, TX_CTRL (send, append_crc, abort, flush, echo_check),
    TX_STATUS (state, fifo_count, overflow, wr_rejected, mode_rejected), DE_TIMING; write BAUD_CFG / LINE_CFG while the core is held in reset (cold-start silence is measured with the live configuration).
 5. event_fifo, regs, rtutap_core + integration test + Yosys report.
+   Done (docs/phase5_plan.md = approved plan and deviations; docs/registers.md = the normative register map; docs/event_fifo.md; docs/rtutap_core.md; docs/synth_native.md = native result: 1422 LUT4 /
+   3 M9K / min 106.2 MHz over 3 seeds). The items below are the original plan text; where the implementation differs, the docs above win (DROP_COUNT 16 bit, EVENT_COUNT cut, CTRL.run).
    TODO: read-only CLK_HZ register so firmware computes BAUD_CFG (`baud_inc`) without hardcoding the clock.
    TODO: map `frame_detector.line_low_long` to a STATUS bit (read-only, no sticky needed: it follows the line) and have the host
    tool warn "bus held low — check A/B polarity or bias resistors" while it is set.

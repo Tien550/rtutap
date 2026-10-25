@@ -56,3 +56,91 @@ Signals: `addr[3:0]` (= offset / 4), `wdata`, `we`, `re`, `rdata`, `ready`. One 
 
 `rs485_de = tx_path.de = de_core & (mode_eff == ADAPTER)` with `mode_eff = run ? CTRL.mode : SNIFF` — a combinational AND of register flops, proved for every internal state by `make prove-de` (also with `run = 0`).
 SNIFF, LOOPBACK, the reserved mode and `run = 0` keep the pin at 0; `run = 0` also resets `tx_path` one clock later. CTRL resets to 0.
+
+## Tests (`make test-regs`, stand-alone `regs` in `tb/regs/`; the whole map is also exercised through the core, docs/rtutap_core.md)
+
+| Test | What it checks |
+|---|---|
+| `reset_values` | every register's reset value, every output's reset value (DE lead 1), no pulse, `ready` high |
+| `config_registers` | CTRL / BAUD / LINE / TIMING / DE_TIMING: every field on its bits, reserved bits ignored, write-only registers read 0, CTRL / LINE read back, one write changes nothing else, writes to RO / reserved registers ignored, five writes in consecutive clocks |
+| `status_register` | every STATUS field on its bit (inputs one at a time, then random), `tx_state` 0…7, FIFO count patterns, `run` mirror; `ev_overflow` sticky, set by a one-clock pulse, cleared only by writing 1 to bit 1, a drop in the clearing clock wins |
+| `event_registers` | head word captured in the sampling clock (a later change does not reach `rdata`), LO has no side effect, HI pops with exactly one `ev_pop` pulse in the next clock, empty FIFO reads 0 and pops nothing, other reads never pop |
+| `timestamp_coherence` | TS_LO latches TS_HI (also across other reads in between), LO then HI is one coherent value even when the low word wraps in between |
+| `drop_count_register`, `tx_command_registers` | read of the input, one `drop_clr` pulse per write; TX_FIFO byte pulse, TX_CTRL send / abort / flush pulses for their bits only, `append_crc` level with `send`, no pulse from other writes |
+| `read_timing` | `ready` low in exactly the one wait cycle, `rdata` held, `ready` high during writes, no mixing of consecutive reads |
+| `interrupts` | irq[0] / irq[1] levels with their enables and every fault source |
+| `random_transactions` | 1500 random reads / writes with random inputs against a model |
+| `power_up_without_reset`, `reset_clears_everything` | all registers 0 without reset; a reset after every register held a non-default value |
+
+## Mutation check (`make mutate-regs`)
+
+**66/66 caught (wall 163 s, 6 workers)**.
+
+| Mutant | Caught by |
+|---|---|
+| `version_wrong` | reset_values, config_registers, read_timing, random_transactions, power_up_without_reset |
+| `clk_hz_not_read` | reset_values, config_registers, read_timing, random_transactions |
+| `ctrl_run_wrong_bit` | config_registers, status_register, random_transactions |
+| `ctrl_mode_bits_swapped` | config_registers, random_transactions, power_up_without_reset |
+| `ctrl_echo_off_wrong_bit` | config_registers, random_transactions |
+| `ctrl_irq_ev_en_wrong_bit` | config_registers, interrupts, random_transactions |
+| `ctrl_irq_flt_en_wrong_bit` | config_registers, interrupts, random_transactions |
+| `ctrl_readback_swapped` | config_registers, random_transactions |
+| `ctrl_write_decoded_at_line_cfg` | config_registers, status_register, interrupts, random_transactions, power_up_without_reset |
+| `baud_cfg_upper_half_lost` | config_registers |
+| `baud_cfg_written_by_timing` | config_registers |
+| `line_cfg_stop_bit_lost` | config_registers, random_transactions |
+| `line_cfg_not_readable` | config_registers, random_transactions |
+| `timing_halves_swapped` | config_registers |
+| `de_timing_swapped` | config_registers |
+| `de_lead_reset_zero` | reset_values, config_registers, reset_clears_everything |
+| `de_tail_reset_one` | reset_values, config_registers, reset_clears_everything |
+| `write_decode_aliases` | config_registers, drop_count_register, tx_command_registers, random_transactions |
+| `status_nonempty_bit` | status_register |
+| `status_line_low_and_idle_swapped` | status_register |
+| `status_tx_state_bits_rotated` | status_register |
+| `status_tx_flags_swapped` | status_register |
+| `status_run_mirror_missing` | status_register, random_transactions |
+| `status_fifo_count_shifted` | status_register |
+| `ev_overflow_not_sticky` | status_register, interrupts, reset_clears_everything |
+| `ev_overflow_cleared_by_any_write` | status_register |
+| `ev_overflow_clear_wrong_bit` | status_register, interrupts |
+| `ev_overflow_never_cleared` | status_register, interrupts |
+| `ev_overflow_clear_wins` | status_register |
+| `event_halves_swapped` | event_registers, random_transactions |
+| `event_always_low_half` | event_registers, random_transactions |
+| `event_captured_a_clock_late` | event_registers, random_transactions |
+| `event_high_not_selected` | event_registers, random_transactions |
+| `event_empty_not_gated` | event_registers, random_transactions |
+| `pop_on_low_read` | event_registers |
+| `pop_when_empty` | reset_values, event_registers |
+| `pop_on_wrong_register` | event_registers |
+| `pop_never` | event_registers |
+| `ts_hi_latched_by_every_read` | timestamp_coherence |
+| `ts_hi_live` | timestamp_coherence |
+| `ts_hi_never_latched` | timestamp_coherence, reset_clears_everything |
+| `ts_lo_shifted` | timestamp_coherence, random_transactions |
+| `drop_count_bytes_swapped` | drop_count_register, read_timing, random_transactions |
+| `drop_clr_on_read` | reset_values |
+| `drop_clr_wrong_register` | drop_count_register |
+| `tx_fifo_write_wrong_register` | tx_command_registers |
+| `tx_fifo_data_msb_lost` | tx_command_registers |
+| `tx_send_ignores_bit0` | tx_command_registers |
+| `tx_append_wrong_bit` | tx_command_registers |
+| `tx_abort_wrong_bit` | tx_command_registers |
+| `tx_flush_wrong_bit` | tx_command_registers |
+| `tx_abort_ignores_bit` | tx_command_registers |
+| `ready_always_high` | reset_values, config_registers, status_register, event_registers, timestamp_coherence, drop_count_register, read_timing, random_transactions, power_up_without_reset, reset_clears_everything |
+| `rdata_not_held` | event_registers, read_timing |
+| `read_decode_aliases` | reset_values, event_registers, timestamp_coherence, drop_count_register, read_timing, random_transactions, reset_clears_everything |
+| `irq_outputs_swapped` | interrupts |
+| `irq_ignores_enable` | interrupts |
+| `fault_misses_line_low` | interrupts |
+| `fault_misses_tx_overflow` | interrupts |
+| `fault_misses_mode_rejected` | interrupts |
+| `fault_misses_ev_overflow` | interrupts |
+| `run_not_reset` | status_register, reset_clears_everything |
+| `mode_not_reset` | reset_clears_everything |
+| `ev_overflow_not_reset` | reset_clears_everything |
+| `ts_hi_not_reset` | reset_clears_everything |
+| `baud_not_reset` | reset_clears_everything |

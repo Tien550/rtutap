@@ -784,6 +784,13 @@ async def fifo_and_commands(dut):
     await b.flush()
     await ClockCycles(dut.clk, 3)
     assert int(dut.fifo_count.value) == 0
+    # after the flush the FIFO is empty for the send command too: refused, nothing on the bus
+    i0 = len(b.events)
+    await b.send(True)
+    done = await b.wait_event(6, i0, 4 * t35, "TX_DONE after flush + send")
+    assert done.flags == F_ABORTED and done.aux == 0, f"send after flush: {done}"
+    await ClockCycles(dut.clk, 20)
+    assert not b.log.times("de", 1) and not b.log.times("txd", 0), "a frame was sent after a flush"
     # commands while a frame is pending (waiting for the bus)
     data = [rb() for _ in range(4)]
     rdata = [rb() for _ in range(5)]

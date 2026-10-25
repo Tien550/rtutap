@@ -19,7 +19,7 @@ module event_fifo (
     input  wire        pop,
     input  wire        drop_clr,        // clears drop_count
     output wire [63:0] head,
-    output reg         nonempty,        // count != 0, registered
+    output reg         nonempty,        // count != 0, one clock later than `ne`: `head` is valid whenever this is 1 (the RAM read register lags the write by a clock)
     output reg         dropped,         // one clock after a dropped push
     output reg  [15:0] drop_count
 );
@@ -33,6 +33,7 @@ module event_fifo (
     reg [63:0] pw;
     reg [11:0] drop_run;
     reg        sat;
+    reg        ne;                  // count != 0, registered
 
     wire        full     = cnt[8];
     wire        ovf_pend = (drop_run != 12'd0);
@@ -40,7 +41,7 @@ module event_fifo (
     wire        wr_ev    = pv & ~ovf_pend & ~full;
     wire        drop_ev  = pv & ~wr_ev;
     wire        wr       = wr_ev | mark;
-    wire        pop_ok   = pop & nonempty;
+    wire        pop_ok   = pop & ne;
     wire [63:0] marker   = {TYPE_OVERFLOW, 7'd0, sat, drop_run, ts};
     wire [63:0] din      = mark ? marker : pw;
 
@@ -53,7 +54,7 @@ module event_fifo (
 
     always @(posedge clk) begin
         if (rst) begin
-            wp <= 8'd0;  rp <= 8'd0;  cnt <= 9'd0;  nonempty <= 1'b0;
+            wp <= 8'd0;  rp <= 8'd0;  cnt <= 9'd0;  ne <= 1'b0;  nonempty <= 1'b0;
             pv <= 1'b0;
             drop_run <= 12'd0;  sat <= 1'b0;
             dropped <= 1'b0;  drop_count <= 16'd0;
@@ -65,7 +66,8 @@ module event_fifo (
             if (wr)     wp <= wp + 8'd1;
             if (pop_ok) rp <= rp + 8'd1;
             cnt <= cnt + {8'd0, wr} - {8'd0, pop_ok};
-            nonempty <= wr | (cnt[8:1] != 8'd0) | (cnt[0] & ~pop_ok);       // (cnt + wr - pop_ok) != 0
+            ne       <= wr | (cnt[8:1] != 8'd0) | (cnt[0] & ~pop_ok);       // (cnt + wr - pop_ok) != 0
+            nonempty <= ne;
 
             if (mark) begin
                 drop_run <= drop_ev ? 12'd1 : 12'd0;

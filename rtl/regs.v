@@ -69,6 +69,7 @@ module regs #(
     reg  [31:0] ev_hold;               // head word half captured in the setup cycle (BRAM output -> one 2:1 mux -> flops, not through the read mux)
 
     wire        nonempty = ev_nonempty;
+    wire [3:0]  raddr    = (addr == 4'd9) ? 4'd8 : addr;      // EVENT_HI reads the same hold register as EVENT_LO
     wire        flt      = ev_overflow | line_low_long | tx_overflow | tx_wr_rejected | tx_mode_rejected;
     wire [31:0] status   = {11'd0, run, tx_fifo_count, 1'b0, tx_mode_rejected, tx_wr_rejected, tx_overflow, tx_state, bus_idle,
                             line_low_long, ev_overflow, nonempty};
@@ -104,7 +105,7 @@ module regs #(
             ev_overflow <= 1'b0;  ts_hi_l <= 8'd0;
         end else begin
             we_q  <= we ? (16'd1 << addr) : 16'd0;
-            sel_q <= re ? ((16'd1 << (addr & 4'd14)) & {6'h3F, 1'b0, nonempty, 8'hFF}) : 16'd0;   // EVENT_LO / HI share sel_q[8] (0 when the FIFO is empty); sel_q[9] unused
+            sel_q <= re ? ((16'd1 << raddr) & {6'h3F, 1'b0, nonempty, 8'hFF}) : 16'd0;   // EVENT_LO / HI share sel_q[8] (0 when the FIFO is empty); sel_q[9] unused
             if (re) ev_hold <= addr[0] ? ev_head[63:32] : ev_head[31:0];
             rwait <= re;
             ev_pop <= re && addr == 4'd9 && nonempty;
