@@ -131,3 +131,9 @@ Same flow (`ag32_core_synth`, bridge + `rtutap_core`, build only, 3 seeds, post-
 **Sign-off (CLAUDE.md): all 3 seeds meet 100 MHz and the minimum is ≥ 105 MHz → met (106.2 MHz, margin 1.2 MHz).** LUT4 ≤ 70 % → met (margin 56 LUT4 = 2.7 %).
 Worst paths per seed (post-routing, slack at 100 MHz): seed 666 `core_rst` → clock-enable group (+0.72 ns), seed 1 `uart_rx.recv` → `tx_path.ph[2]` (+1.55 ns), seed 2 `tx_path.exp_byte[2]` → `abort_p` (+0.58 ns). The margins are thin: **any further growth of the core (or the Phase 7 platform wrapper beyond the +0 … 10 LUT4 estimate) re-opens this check**; the lower-SYSCLK fallback above is the agreed answer if it fails.
 Generic Yosys (`make synth`): `rtutap_core` 1294 LUT4 / 895 FF / 2 memories, `event_fifo` 165 / 122, `regs` 148 / 214, `tx_path` 474, `frame_detector` 380.
+
+## Phase 7b: the complete design with mode switches (AGRV2KL48, 2026-10-26)
+
+`platform/ag32/rtutap_sniff/run_synth.ps1 -Seeds 666,1,2` (build only): platform wrapper + bridge + `rtutap_core` incl. `mode_ctrl`, LED register: **1449 LUT4 (68.6 % of 2112), 988 registers, 3 of 4 M9K, Fmax post-route 107.3 / 111.1 / 115.7 MHz** -> both Phase 7 gates met (<= 1478 LUT4, min >= 105 MHz).
+Two earlier versions of `mode_ctrl` failed the gates (1482 LUT4 with a 77 MHz seed and a failed route; then 1478 LUT4 with 102.5 MHz): the table and the reasons are in [phase7b_plan.md](phase7b_plan.md) (Results). Lesson: a 21-bit counter + comparator
+costs ~45 LUT4 in this flow; an LFSR prescaler with a 7-bit stable counter ~25; a combinational path from the switch synchronizers into the `tx_path` state machine cost 5 MHz on the worst seed and is registered.

@@ -74,7 +74,7 @@ SNIFF, LOOPBACK, the reserved mode and `run = 0` keep the pin at 0; `run = 0` al
 
 ## Mutation check (`make mutate-regs`)
 
-**66/66 caught (wall 163 s, 6 workers)**.
+**74/74 caught (wall 133 s, 6 workers)** (Phase 7b added the 8 STATUS-field mutants for the mode switch bits).
 
 | Mutant | Caught by |
 |---|---|
@@ -101,6 +101,14 @@ SNIFF, LOOPBACK, the reserved mode and `run = 0` keep the pin at 0; `run = 0` al
 | `status_tx_state_bits_rotated` | status_register |
 | `status_tx_flags_swapped` | status_register |
 | `status_run_mirror_missing` | status_register, random_transactions |
+| `status_sw_db_missing` | status_register |
+| `status_sw_db_swapped` | status_register |
+| `status_applied_missing` | status_register |
+| `status_applied_swapped` | status_register |
+| `status_pending_missing` | status_register |
+| `status_btn_missing` | status_register |
+| `status_btn_inverted` | reset_values, status_register, reset_clears_everything |
+| `status_btn_wrong_bit` | status_register |
 | `status_fifo_count_shifted` | status_register |
 | `ev_overflow_not_sticky` | status_register, interrupts, reset_clears_everything |
 | `ev_overflow_cleared_by_any_write` | status_register |

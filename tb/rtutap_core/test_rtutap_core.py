@@ -119,7 +119,7 @@ MUTANTS = GATE_MUTANTS + [
     _m("de_lead_tail_swapped", ".line_cfg(line_cfg), .de_lead(de_lead), .de_tail(de_tail)", ".line_cfg(line_cfg), .de_lead(de_tail), .de_tail(de_lead)"),
     _m("own_tx_not_connected", ".own_tx(tx_own), .ev_dropped(ev_dropped)", ".own_tx(1'b0), .ev_dropped(ev_dropped)"),
     _m("ev_dropped_not_connected", ".own_tx(tx_own), .ev_dropped(ev_dropped)", ".own_tx(tx_own), .ev_dropped(1'b0)"),
-    _m("txd_pin_stuck_high", "assign rs485_txd = tx_txd;", "assign rs485_txd = 1'b1;"),
+    _m("txd_pin_stuck_high", "assign rs485_txd = tx_txd | (mode_eff != 2'b01);", "assign rs485_txd = 1'b1;"),
     _m("tx_ignores_bus_idle", ".bus_idle(bus_idle), .rx_valid(rx_valid)", ".bus_idle(1'b1), .rx_valid(rx_valid)"),
     _m("merge_detector_word_ungated", "({64{det_v}} & det_word)", "det_word"),
     _m("merge_tx_word_ungated", "({64{tx_v}} & tx_word)", "tx_word"),

@@ -323,3 +323,47 @@ async def real_debounce_default(dut):
     assert st_fields(await cpu.read(STATUS))["sw_db"] == 3, "debounce shorter than 19.5 ms"
     await ClockCycles(dut.clk, 100_000)
     assert st_fields(await cpu.read(STATUS))["sw_db"] == 0, "debounce longer than 20.5 ms"
+
+
+@cocotb.test()
+async def debounce_parameters_reach_mode_ctrl(dut):
+    """the wrapper's MODE_PRE_BITS / MODE_DEB_TICKS reach mode_ctrl: with 4 prescaler bits (15 clocks) and 3 ticks a switch change is accepted 34 .. 51 clocks after the pin change,
+    for every phase of the prescaler (sampled on the debounced value inside the core every clock)"""
+    if os.environ.get("REAL") == "1":
+        return
+    cpu, _ = await start(dut)
+    sw_db = dut.dbg_sw_db
+    for phase in range(15):
+        dut.mode_sw.value = 0b11
+        await ClockCycles(dut.clk, 120)
+        assert int(sw_db.value) == 0b11
+        await ClockCycles(dut.clk, phase)
+        dut.mode_sw.value = 0b10
+        n = 0
+        while int(sw_db.value) != 0b10:
+            await RisingEdge(dut.clk)
+            n += 1
+            assert n < 200, "no change after 200 clocks"
+        assert 33 <= n <= 52, f"phase {phase}: the switch was accepted after {n} clocks, expected 34 .. 51 (3 ticks of 15 clocks)"
+        dut.mode_sw.value = 0b00
+        await ClockCycles(dut.clk, 120)
+
+
+@cocotb.test()
+async def platform_window_reads_do_not_reach_core(dut):
+    """a read in the platform window (address bit 6) must not act on the core: the alias of EVENT_HI (0x64) would pop an event"""
+    cpu, _ = await start(dut)
+    await configure(cpu, MODE_LOOPBACK)
+    await idle_us(dut, 3000)
+    await send(cpu, bytes([1, 3, 0, 0, 0, 1]))
+    for _ in range(200):
+        await ClockCycles(dut.clk, 2000)
+        if (await cpu.read(STATUS)) & 1 and (await cpu.read(STATUS)) >> 4 & 7 == 0:
+            break
+    await idle_us(dut, 3000)
+    for _ in range(40):
+        await cpu.read(16 + 9)                                 # alias of EVENT_HI in the platform window
+    assert (await cpu.read(STATUS)) & 1, "reads in the platform window popped the events"
+    words = await cpu.drain()
+    items, _open = decode_stream(words)
+    assert [f.data for f in frames_of(items)] == [append_crc(bytes([1, 3, 0, 0, 0, 1]))] and len(events_of(items, 6)) == 1, items

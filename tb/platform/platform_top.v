@@ -38,7 +38,8 @@ module platform_top #(
     output wire        rs485_de,
     input  wire [1:0]  mode_sw,              // {PIN_22, PIN_21}
     input  wire        sw2,
-    output wire [3:0]  led
+    output wire [3:0]  led,
+    output wire [1:0]  dbg_sw_db             // the debounced switch value inside the core (testbench probe)
 );
     initial clk = 1'b0;
     always #(CLK_PERIOD_PS / 2000.0) clk <= ~clk;
@@ -46,8 +47,10 @@ module platform_top #(
     generate
         if (DEBT < 0) begin : g_default
             rtutap_platform_ip u_ip (`IP_PORTS);
+            assign dbg_sw_db = u_ip.u_core.sw_db;
         end else begin : g_override
             rtutap_platform_ip #(.MODE_PRE_BITS(PREB), .MODE_DEB_TICKS(DEBT)) u_ip (`IP_PORTS);
+            assign dbg_sw_db = u_ip.u_core.sw_db;
         end
     endgenerate
 endmodule

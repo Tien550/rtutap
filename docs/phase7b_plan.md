@@ -88,10 +88,10 @@ New pure-C modules, tested like `rtutap_fmt`: `rtutap_adapter.c` (frame collecto
 
 1. DAP-Link probe check (firmware only, small flash) → result in docs. 2. `mode_ctrl` + core + regs + proofs + tests + mutants (report: tests, mutants, prove-de). 3. Wrapper + pins + 3-seed synthesis (report LUT/Fmax; stop if a gate fails). 4. Firmware + PC unit tests. 5. Board check of all three modes on COM17 (SNIFF text with the PIN_25 jumper/line_low_long; LOOPBACK `T`; ADAPTER with a PC script that plays QModMaster on COM17 and the PIN_26 → PIN_25 jumper; with the real module + QModMaster only if wired). 6. Docs, local commits, short report.
 
-## 5. Hardware notes to record (BOARD.md / hw_test.md after approval; stored here so they survive /clear)
+## 5. Hardware notes (recorded in docs/ag32/BOARD.md and docs/hw_test.md §6; pin numbers updated to the final map)
 
-- **RS-485 module:** MAX3485 with pins EN, VCC, RXD, TXD, GND / A, B, GND. Wiring: +3.3 V→VCC, GND→GND, PIN_26→module DI, PIN_25←module RO, PIN_27→EN. Powered from **3.3 V only** (AG32 IO abs max 3.6 V). Check what the module's RXD/TXD labels mean (DI/RO?) before wiring; remove its 120 Ω if the node is mid-bus; if EN rises at power-up add 10 kΩ EN→GND.
-- **Bench procedure per mode** (logic analyzer D0 = PIN_26 decoded 9600 8E1, D1 = PIN_27, D2 = PIN_25): SNIFF/LOOPBACK: D1 always low, D0 always high. ADAPTER with QModMaster (slave 1, read holding register addr 0, count 1): D0 decodes `01 03 00 00 00 01 84 0A`, D1 rises before the first start bit, falls right after the last stop bit, never drops mid-frame; frames separated by ≥ t3.5. Power-up and flash: trigger on D1 rising edge, must never fire.
+- **RS-485 module:** MAX3485 with pins EN, VCC, RXD, TXD, GND / A, B, GND. Wiring: +3.3 V -> VCC, GND -> GND, **PIN_17 -> module DI**, **PIN_16 <- module RO**, **PIN_18 -> EN**. Powered from **3.3 V only** (AG32 IO abs max 3.6 V). Check what the module's RXD/TXD labels mean before wiring; remove its 120 ohm if the node is mid-bus; if EN rises at power-up, add 10 k EN -> GND. External pull-ups + a small RC filter on PIN_21/22.
+- **Bench procedure per mode** (logic analyzer D0 = PIN_17 decoded 9600 8E1, D1 = PIN_18, D2 = PIN_16): SNIFF/LOOPBACK: D1 always low, D0 always high. ADAPTER with QModMaster (slave 1, read holding register addr 0, count 1): D0 decodes `01 03 00 00 00 01 84 0A`, D1 rises before the first start bit, falls right after the last stop bit, never drops mid-frame; frames separated by >= t3.5. Power-up and flash: trigger on D1 rising edge, must never fire.
 
 ## 6. Decisions I need from you (everything else follows your text)
 
@@ -102,3 +102,77 @@ New pure-C modules, tested like `rtutap_fmt`: `rtutap_adapter.c` (frame collecto
 - **D5** Keep the baud sweep (`B`) in LOOPBACK mode only.
 - **D6** STATUS bits `[22:21]` switch, `[24:23]` applied mode, `[25]` pending.
 - **D7** LEDs skipped, open question B4a.
+
+## Results (2026-10-26)
+
+### Step 1 — DAP-Link COM check: [phase7b_dlcheck.md](phase7b_dlcheck.md)
+Parity reaches UART0, no gaps in PC writes up to 256 bytes: ADAPTER uses UART0 at the bus config (9600 8E1), the 115200 fallback is not needed.
+
+### Step 2 — LEDs
+The LED register (platform window `0x60000040`, write only) and the key `L` of the LOOPBACK mode (3 s steps, pin levels printed) are in the firmware; **polarity and order are still to be reported by the owner** (BOARD.md). `LED_ACTIVE_HIGH` and the `LED_BIT_*` map in `main.c` are placeholders until then.
+
+### Step 3 — FPGA
+- **Design:** `rtl/mode_ctrl.v` ([mode_ctrl.md](mode_ctrl.md)), TX hold and `mode_applied` in `rtutap_core`, STATUS `[26:21]`, platform window (LED register) in the wrapper, new pins in the `.ve` (RX 16 / TX 17 / DE 18, MODE 21 / 22, LEDs 25..28, SW2 29, pull-ups in the `.asf`).
+- **Proofs (`make prove-de`, all PROVEN):** P1 per applied mode / run: `rs485_de = 0` and `rs485_txd = 1` for every internal state (non-vacuity: DE can be 1 and TXD can be 0 with ADAPTER applied and `run = 1`); P2: the applied mode becomes ADAPTER only through the debounced desired mode.
+- **Tests / mutants:** `make test` green (mode_ctrl 10 cocotb tests + Icarus smoke + P2, regs, core 15 tests x cells, platform 8 tests). Mutation: mode_ctrl **45/45**, regs **74/74**, rtutap_core **52/52**, platform **34/34** (table below). Changed STATUS fields, TX hold, switch decode, debounce, quiesce, wrapper wiring are all covered; survivors found on the way were fixed in the tests (never in the mutants): `applied_not_reset` (reset test now starts with ADAPTER applied), `debounce_parameter_dropped` (new test measures the acceptance window), `core_re_not_gated` (new test reads the platform window alias of EVENT_HI), `status_pending_not_connected` (core test checks `pending` during a debounce).
+- **Native synthesis (AGRV2KL48, `run_synth.ps1 -Seeds 666,1,2`) — the gates were NOT met at first and the design was changed twice** (the first two attempts are kept here because the sign-off rule asks for honesty about them):
+
+| Version | LUT4 (Supra) | Fmax post-route seed 666 / 1 / 2 | Gate (<= 1478 LUT4, all seeds, min >= 105 MHz) |
+|---|---|---|---|
+| Phase 7a design (reference) | 1400 | 118.9 / 117.0 / 116.6 | met |
+| mode_ctrl with a 21-bit debounce counter + comparator | **1482** | 105.8 / **77.3** / **routing failed** (19 overflows) | not met |
+| LFSR prescaler + 7-bit stable counter | 1478 | 102.5 / 103.7 / 114.2 | LUT at the limit, min 102.5 < 105: not met |
+| + `abort_req` registered (the worst path was `u_mc.s2 -> u_txp.state`) | **1449** (68.6 %) | **107.3 / 111.1 / 115.7** | **met** |
+
+  3 of 4 M9K, 988 registers. The step from 1478 to 1449 LUT4 is not explained by the one flop alone (P&R packing); the next change can move it again, the sign-off applies to the bitstream that is flashed.
+
+Mutants of the platform wrapper (`make mutate-platform`):
+
+**34/34 caught (wall 472 s, 6 workers)**
+
+| Mutant | Caught by |
+|---|---|
+| `we_in_access_phase` | loopback_request_response, platform_window_reads_do_not_reach_core |
+| `re_in_access_phase` | ahb_register_access, loopback_request_response, sniff_rx_pin_irq_and_line_low, led_register_platform_window, mode_switch_pins_and_button, platform_window_reads_do_not_reach_core |
+| `we_ignores_pwrite` | ahb_register_access |
+| `addr_shifted` | ahb_register_access, loopback_request_response, sniff_rx_pin_irq_and_line_low, led_register_platform_window, mode_switch_pins_and_button, platform_window_reads_do_not_reach_core |
+| `addr_byte_bits` | ahb_register_access, loopback_request_response, sniff_rx_pin_irq_and_line_low, mode_switch_pins_and_button, platform_window_reads_do_not_reach_core |
+| `wdata_zero` | ahb_register_access, loopback_request_response, sniff_rx_pin_irq_and_line_low, mode_switch_pins_and_button, platform_window_reads_do_not_reach_core |
+| `pready_stuck_high` | ahb_register_access, loopback_request_response, sniff_rx_pin_irq_and_line_low, mode_switch_pins_and_button, platform_window_reads_do_not_reach_core |
+| `prdata_zero` | ahb_register_access, loopback_request_response, sniff_rx_pin_irq_and_line_low, mode_switch_pins_and_button, platform_window_reads_do_not_reach_core |
+| `irq_swapped` | sniff_rx_pin_irq_and_line_low |
+| `irq_on_upper_lines` | sniff_rx_pin_irq_and_line_low |
+| `irq_not_connected` | sniff_rx_pin_irq_and_line_low |
+| `slave_hready_low` | ahb_register_access, loopback_request_response, sniff_rx_pin_irq_and_line_low, led_register_platform_window, mode_switch_pins_and_button, debounce_parameters_reach_mode_ctrl, platform_window_reads_do_not_reach_core |
+| `bridge_reset_polarity` | ahb_register_access, loopback_request_response, sniff_rx_pin_irq_and_line_low, led_register_platform_window, mode_switch_pins_and_button, platform_window_reads_do_not_reach_core |
+| `core_reset_never_asserted` | ahb_register_access, led_register_platform_window |
+| `core_reset_inverted` | ahb_register_access, loopback_request_response, sniff_rx_pin_irq_and_line_low, led_register_platform_window, mode_switch_pins_and_button, debounce_parameters_reach_mode_ctrl, platform_window_reads_do_not_reach_core |
+| `clk_hz_wrong` | ahb_register_access |
+| `mode_pins_swapped` | mode_switch_pins_and_button, debounce_parameters_reach_mode_ctrl |
+| `mode_pins_not_connected` | mode_switch_pins_and_button, debounce_parameters_reach_mode_ctrl |
+| `mode_pins_stuck_sniff` | loopback_request_response, mode_switch_pins_and_button, debounce_parameters_reach_mode_ctrl, platform_window_reads_do_not_reach_core |
+| `button_not_connected` | mode_switch_pins_and_button |
+| `debounce_parameter_dropped` | debounce_parameters_reach_mode_ctrl |
+| `rxd_tied_high` | sniff_rx_pin_irq_and_line_low |
+| `pslverr_stuck` | ahb_register_access, loopback_request_response, sniff_rx_pin_irq_and_line_low, led_register_platform_window, mode_switch_pins_and_button, platform_window_reads_do_not_reach_core |
+| `core_we_not_gated` | led_register_platform_window |
+| `core_re_not_gated` | platform_window_reads_do_not_reach_core |
+| `led_window_any_address` | led_register_platform_window |
+| `led_window_low_half` | led_register_platform_window |
+| `led_not_reset` | led_register_platform_window |
+| `led_reset_high` | led_register_platform_window |
+| `led_bits_shifted` | led_register_platform_window |
+| `led_order_swapped` | led_register_platform_window |
+| `led_one_pin_stuck` | led_register_platform_window |
+| `de_through_logic` | ahb_register_access, loopback_request_response, sniff_rx_pin_irq_and_line_low, led_register_platform_window, mode_switch_pins_and_button, platform_window_reads_do_not_reach_core |
+| `txd_inverted` | ahb_register_access, loopback_request_response, sniff_rx_pin_irq_and_line_low, led_register_platform_window, mode_switch_pins_and_button, debounce_parameters_reach_mode_ctrl, platform_window_reads_do_not_reach_core |
+
+### Step 4 — firmware (`platform/ag32/rtutap_sniff/src`)
+- `main.c` mode manager (follows STATUS[24:23] with a 50 ms hysteresis, re-initialises the core and UART0 on a change), non-blocking console ring (text lines in SNIFF/LOOPBACK, raw bytes in ADAPTER; `con_line()` prints nothing in ADAPTER), LEDs, SW2 (30 ms debounce; a press in LOOPBACK = `T`), service keys (`B` baud sweep, `L` LED test, `D` DAP-Link check) in LOOPBACK only, `?` status in SNIFF/LOOPBACK.
+- `rtutap_fmt.c`: frame lines `[t] len=N CRC=OK|BAD  <bytes>`, `rsp=` for request/response pairs, WARN lines (gap violation, OVERFLOW, line_low_long, ev_overflow); `rtutap_adapter.c`: the transparent converter (frame end = UART0 silence >= t3.5 = 4010 us at 9600 8E1, one frame queued while the transmitter is busy, bytes without `own_tx` forwarded raw); `rtutap_selftest.c`: the judge of the LOOPBACK self-test (`SELFTEST PASS|FAIL ...`, 10 cycles, response time 19.5 .. 21.5 ms).
+- **PC tests (gcc, ASan/UBSan, `make test`):** `test_fmt.py` (golden lines, pairing rules), `test_adapter_selftest.py` (framing by silence, busy transmitter, long frames, wrap of the 32-bit time, forwarding rules, 9 self-test failure cases).
+- **echo_check:** build flag `RT_ECHO_CHECK` (default 0); `RT_FORWARD_OWN` (default 0) forwards our own echo for a PIN_17 -> PIN_16 jumper test.
+
+### Board checks (docs/hw_test.md §6)
+- **SNIFF (switches open = 11):** done on the board: banner, `== mode SNIFF`, `?` shows switch 3 / applied mode 0 / STATUS 0x00700008 (run, bus_idle, switch 11), junk bytes from the PC change nothing (`scripts/mode_check.ps1 -Mode SNIFF`).
+- **LOOPBACK and ADAPTER need a jumper on the switch pins** (LOOPBACK: PIN_21 to GND, ADAPTER: PIN_22 to GND) and for ADAPTER a bus partner: **not done yet** (see the report). The logic-analyzer checks of §6 are the owner's.

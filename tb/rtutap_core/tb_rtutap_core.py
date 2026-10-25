@@ -877,6 +877,9 @@ async def hardware_switch_modes(dut):
     await bus.write(TX_CTRL, TX_FLUSH)
     # 01 = ADAPTER
     dut.mode_sw.value = 0b01
+    await ClockCycles(dut.clk, 40)
+    f = st_fields(await bus.status())
+    assert f["pending"] == 1 and f["applied"] == 0 and f["sw_db"] == 3, f"right after the switch moved (debounce running): {f}"
     await ClockCycles(dut.clk, DEB + 30)
     f = st_fields(await bus.status())
     assert f == dict(sw_db=1, applied=1, pending=0, btn=0), f"position 01: {f}"

@@ -46,6 +46,54 @@ Cocotb, prescaler 4 bits (15 clocks) x 13 ticks (Verilator), x 6 ticks (Icarus s
 skewed pins, acceptance window of (DEBT-1)*15+4 .. DEBT*15+6 clocks), `fast_out_quiesce`, `fast_out_forced_after_debounce`, `leave_to_loopback_via_sniff`, `software_mode` (incl. pin flicker), `pending_and_button`, `random_against_model` (40 000 clocks with random resets against a cycle
 model written from this document, LFSR phase included), `real_clock_20ms`, and the SAT check P2. Mutation check: `make mutate-mode_ctrl` (results below).
 
-## Mutation results
+## Mutation results (`make mutate-mode_ctrl`)
 
-(filled in by the gate run)
+**45/45 caught (wall 106 s, 6 workers)**
+
+| Mutant | Caught by |
+|---|---|
+| `decode_adapter_row_loopback` | power_up_and_reset, decode_table_and_ctrl_mode, debounce_slow_in, fast_out_quiesce, fast_out_forced_after_debounce, leave_to_loopback_via_sniff, random_against_model |
+| `decode_loopback_row_adapter` | decode_table_and_ctrl_mode, fast_out_forced_after_debounce, leave_to_loopback_via_sniff, pending_and_button, random_against_model |
+| `decode_sniff_row_loopback` | power_up_and_reset, decode_table_and_ctrl_mode, debounce_slow_in, fast_out_quiesce, fast_out_forced_after_debounce, random_against_model |
+| `decode_sniff_row_follows_ctrl` | decode_table_and_ctrl_mode, random_against_model |
+| `decode_adapter_row_follows_ctrl` | power_up_and_reset, decode_table_and_ctrl_mode, debounce_slow_in, fast_out_quiesce, fast_out_forced_after_debounce, random_against_model |
+| `decode_software_row_sniff` | decode_table_and_ctrl_mode, software_mode, random_against_model |
+| `reserved_ctrl_mode_not_sniff` | decode_table_and_ctrl_mode, random_against_model |
+| `pins_swapped` | power_up_and_reset, decode_table_and_ctrl_mode, debounce_slow_in, fast_out_quiesce, fast_out_forced_after_debounce, leave_to_loopback_via_sniff, pending_and_button, random_against_model |
+| `sync_stage_missing` | random_against_model |
+| `prev_stage_wrong` | debounce_slow_in, fast_out_quiesce, random_against_model |
+| `debounce_one_tick_short` | debounce_slow_in, random_against_model |
+| `debounce_one_tick_long` | decode_table_and_ctrl_mode, debounce_slow_in, random_against_model |
+| `debounce_not_restarted_by_glitch` | debounce_slow_in, random_against_model |
+| `debounce_never_accepts` | power_up_and_reset, decode_table_and_ctrl_mode, debounce_slow_in, fast_out_quiesce, fast_out_forced_after_debounce, leave_to_loopback_via_sniff, software_mode, pending_and_button, random_against_model |
+| `debounce_counts_without_tick` | power_up_and_reset, debounce_slow_in, fast_out_quiesce, fast_out_forced_after_debounce, random_against_model |
+| `tick_never` | power_up_and_reset, decode_table_and_ctrl_mode, debounce_slow_in, fast_out_quiesce, fast_out_forced_after_debounce, leave_to_loopback_via_sniff, software_mode, pending_and_button, random_against_model |
+| `tick_always` | power_up_and_reset, debounce_slow_in, fast_out_quiesce, fast_out_forced_after_debounce, random_against_model |
+| `prescaler_stuck` | power_up_and_reset, debounce_slow_in, fast_out_quiesce, fast_out_forced_after_debounce, random_against_model |
+| `prescaler_xor_instead_of_xnor` | power_up_and_reset, debounce_slow_in, fast_out_quiesce, fast_out_forced_after_debounce, random_against_model |
+| `prescaler_wrong_tap` | power_up_and_reset, debounce_slow_in, fast_out_quiesce, fast_out_forced_after_debounce, random_against_model |
+| `sw_db_takes_s1` | random_against_model |
+| `prescaler_not_reset` | random_against_model |
+| `sw_db_reset_software` | power_up_and_reset, pending_and_button, random_against_model |
+| `applied_not_reset` | power_up_and_reset, random_against_model |
+| `sync_regs_reset_low` | power_up_and_reset, pending_and_button, random_against_model |
+| `button_reset_pressed` | power_up_and_reset, pending_and_button, random_against_model |
+| `enter_without_fast_agree` | fast_out_quiesce, random_against_model |
+| `enter_by_fast_value` | debounce_slow_in, fast_out_quiesce, random_against_model |
+| `quiesce_skipped` | power_up_and_reset, fast_out_quiesce, fast_out_forced_after_debounce, random_against_model |
+| `quiesce_never_times_out` | fast_out_forced_after_debounce, software_mode, random_against_model |
+| `quiesce_tx_idle_inverted` | power_up_and_reset, fast_out_quiesce, fast_out_forced_after_debounce, leave_to_loopback_via_sniff, random_against_model |
+| `abort_missing` | fast_out_quiesce, random_against_model |
+| `abort_always_in_adapter` | decode_table_and_ctrl_mode, fast_out_quiesce, random_against_model |
+| `abort_not_registered` | random_against_model |
+| `abort_register_from_wrong_term` | fast_out_quiesce, random_against_model |
+| `abort_register_not_reset` | power_up_and_reset, random_against_model |
+| `fast_out_debounced` | fast_out_quiesce, leave_to_loopback_via_sniff, random_against_model |
+| `fast_stable_missing` | fast_out_quiesce, random_against_model |
+| `leave_target_loopback` | fast_out_quiesce, leave_to_loopback_via_sniff, random_against_model |
+| `software_leave_branch_missing` | software_mode, random_against_model |
+| `applied_never_updates` | power_up_and_reset, decode_table_and_ctrl_mode, debounce_slow_in, fast_out_quiesce, fast_out_forced_after_debounce, leave_to_loopback_via_sniff, software_mode, pending_and_button, random_against_model |
+| `pending_debounce_term_missing` | fast_out_quiesce, pending_and_button, random_against_model |
+| `pending_applied_term_missing` | random_against_model |
+| `button_inverted` | power_up_and_reset, pending_and_button, random_against_model |
+| `button_not_synchronized` | pending_and_button, random_against_model |
