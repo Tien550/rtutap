@@ -1,0 +1,12 @@
+SYSCLK 100
+HSECLK 8
+
+# Console UART0 (DAP-Link COM17): LQFP-48 pins 31 (RXD) / 30 (TXD); not on the header
+UART0_UARTRXD PIN_31
+UART0_UARTTXD PIN_30
+
+# RS-485 side of rtutap_core (LQFP-48 pin numbers, header labels). TX / DE drive nothing but a logic analyzer in this phase (no transceiver fitted).
+# Pins 38 / 39 (JTDI / JTDO) are deliberately not used.
+rs485_rxd PIN_25:INPUT
+rs485_txd PIN_26:OUTPUT
+rs485_de  PIN_27:OUTPUT

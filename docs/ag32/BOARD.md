@@ -4,6 +4,30 @@ Paths relative to `D:\TT\AgRV_pio`. `B` = `platforms/AgRV/boards`. **[V]** read 
 
 > **Important:** the SDK ships **generic reference boards**, not a schematic of *your* physical board. Everything below about LEDs/buttons/connectors describes the SDK's `agrv2k_*` reference board (`B/agrv2k_103/board.ve`). Whether your RTUtap hardware matches it is **[U]** — check against your schematic.
 
+## 0. The real board (from the chip marking, board photos and the AG32 datasheet 2023-03; user, 2026-10-26) — supersedes the 100-pin assumptions below
+
+- **Chip: AG32VF303CCT6** — variant **303**, package **LQFP-48**, 256 KB flash. (Earlier docs said 103 / LQFP-100: wrong.) **IO absolute maximum is 3.6 V: the pins are NOT 5 V tolerant** — a 5 V signal on any pin can destroy the chip (adapters must be 3.3 V; also in hw_test.md).
+- **SDK board definition:** the SDK has `agrv2k_303` (`B/agrv2k_303.json`, `B/agrv2k_303/`). Compared with `agrv2k_103` (file diff 2026-10-26): **only `f_cpu` (200 MHz vs 100 MHz) and `name` differ**; `board.ve` differs only in `SYSCLK` (200 vs 100); flash 256 KB, `device_id 0x40200001` and `AGRV2KL100` logic device are the same in both JSONs. **At SYSCLK 100 MHz the 303 definition changes nothing**, so the verified `agrv2k_103` build at SYSCLK 100 MHz is kept (the part may run faster, but 100 MHz is the project's clock, CLAUDE.md). The *logic device* string is a different matter: see "Pin numbers" below.
+- **Pin numbers on the header are chip (LQFP-48) pin numbers.** On the header: **10–19, 21, 22, 25–29, 35, 38, 39**. Not on the header: **30 / 31 UART0** (TX / RX, wired to the DAP-Link virtual COM = COM17), **32 / 33 USB DM / DP**, **34 / 37 JTMS / JTCK** (SWD to the probe), **20 BOOT1**. Pins 38 / 39 are JTDI / JTDO: **avoid them**. NRST = PIN_7, BOOT0 = PIN_44 (SDK `EX/uart_master/readme.md`, L48 column).
+- **RTUtap pins (LQFP-48): RS-485 RX = PIN_25, TX = PIN_26, DE = PIN_27.** (`PIN_66` in the Phase 7a plan came from the LQFP-100 reference board and is dropped.)
+- **LQFP-48 table** — assignable pins of `AGRV2KL48` (`gen_vlog` `CHIP_INFO['AGRV2KL48']`, [V]): `PIN_2, 10–22, 25–35, 37–43, 45, 46` plus the pseudo-pins `PIN_HSE, PIN_HSI, PIN_OSC, CLKLOCAL_RTC`. Roles on this board:
+
+| Pin(s) | Role | On the header |
+|---|---|---|
+| 25 / 26 / 27 | **rs485_rxd / rs485_txd / rs485_de** (RTUtap) | yes |
+| 10–19, 21, 22, 28, 29, 35 | free GPIO / peripheral pins | yes |
+| 38 / 39 | JTDI / JTDO — avoid | yes |
+| 30 / 31 | UART0 TXD / RXD (DAP-Link COM17, `UART0_UARTTXD PIN_30`, `UART0_UARTRXD PIN_31`) | no |
+| 32 / 33 | USB DM / DP (native USB; the second Type-C "USB1" probably goes here — see below) | no |
+| 34 / 37 | JTMS / JTCK (SWD) | no |
+| 20 | BOOT1 | no |
+| 2, 40–43, 45, 46 | assignable on `AGRV2KL48`, not on the header (what the board connects to them is **[U]**) | no |
+| 7 / 44 | NRST / BOOT0 (not assignable) | – |
+| 1, 3–6, 8, 9, 23, 24, 36, 47, 48 | not in the assignable list: power / ground / crystal / NC (roles not documented in the SDK, **[U]**) | – |
+
+- **Logic device:** the pin numbers in the `.ve` are looked up in the device's table (`agrv2k_pins.h` `AGRV2KL48_PIN_n_ID`, `gen_vlog`): for these pins `board_logic.device` must be **`AGRV2KL48`** (the earlier trials used `AGRV2KL100` with the LQFP-100 reference pins; the probe printed on UART0 anyway because UART0 is a fixed-function pad pair, and no other pin was used). Whether the `AGRV2KL48` resource totals differ from the `AGRV2KL100` ones is recorded in FPGA_RESOURCES.md §1a (Phase 7a build).
+- **Second Type-C "USB1"** has 5.1 kΩ CC resistors: it is probably wired to PIN_32 / PIN_33 (native USB). **Phase 7 hypothesis, to be verified by enumeration** (the USB CDC test). The top Type-C is labelled POWER.
+
 ## 1. Board definitions in the SDK
 
 | Board id | `f_cpu` | Flash (`maximum_size`) | SRAM | Logic device | Device ID | Source |

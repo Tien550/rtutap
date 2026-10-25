@@ -1,7 +1,7 @@
 # RTUtap
 
 FPGA-based Modbus RTU bus analyzer and USB–RS485 adapter with hardware frame detection, on-the-fly CRC checking and
-microsecond timestamps. Hardware: AGM AG32VF103 (RISC-V CPU + FPGA) + external MAX3485.
+microsecond timestamps. Hardware: AGM AG32VF303CCT6 (LQFP-48, RISC-V CPU + FPGA) + external MAX3485.
 
 > Status: **Phase 0 (scaffold).** No RTL yet. Block diagram, usage and CI badge arrive in Phase 8.
 

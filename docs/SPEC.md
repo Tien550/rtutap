@@ -2,7 +2,7 @@
 
 RTUtap is an FPGA-based Modbus RTU bus analyzer and USB–RS485 adapter with
 hardware frame detection, on-the-fly CRC checking and microsecond timestamps.
-Hardware: AGM AG32VF103 (RISC-V CPU + FPGA fabric) + external MAX3485.
+Hardware: AGM AG32VF303CCT6 (LQFP-48; RISC-V CPU + FPGA fabric; board label "AG32VF103" is older, docs/ag32/BOARD.md §0) + external MAX3485.
 
 Process rules (phases, approvals, commits, token discipline, board safety)
 live in CLAUDE.md. AG32 platform facts live in docs/ag32/.

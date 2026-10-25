@@ -28,7 +28,7 @@ No file in the SDK gives the LUT, flip-flop, block-RAM, multiplier or PLL **coun
 
 ## 1a. Measured device capacity and block RAM (Phase 1, native flow, 2026-10-24) [V]
 
-Source: Supra "Packing Statistics" of a real build for the project's device `AGRV2KL100` (build logs of `platform/ag32/trial/ag32_uart_synth` and `ag32_bram_probe`, `build_logs/supra_pnr.log`). The chip marking on the real board is still to be confirmed by the user.
+Source: Supra "Packing Statistics" of a real build for the project's device `AGRV2KL100` (build logs of `platform/ag32/trial/ag32_uart_synth` and `ag32_bram_probe`, `build_logs/supra_pnr.log`). The real chip is an AG32VF303CCT6 in LQFP-48 (BOARD.md §0): its logic device is `AGRV2KL48` (pin numbers of the LQFP-48 package); the Phase 7a build of `AGRV2KL48` reports the same totals (2112 LUT4 / 2112 registers / 4 block RAM / 128 pins, `platform/ag32/rtutap_sniff/build_logs/supra_pnr.log`).
 
 | Resource | Total | Note |
 |---|---|---|

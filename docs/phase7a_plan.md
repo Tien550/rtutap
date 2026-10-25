@@ -1,99 +1,85 @@
-# Phase 7a plan — minimal sniff-only firmware on the board
+# Phase 7a — on-board self-test (minimal Phase 7, no external signal source)
 
-Status: **plan, awaiting approval** (it contains the first flash of the new design). Written 2026-10-25 after Phase 5.
-Inputs: SPEC §6 (Phase 7), CLAUDE.md (flash policy, hard rules, process order), docs/registers.md, docs/rtutap_core.md, docs/synth_native.md, docs/ag32/ (BOARD, PERIPHERALS, CPU_FPGA_INTERFACE, BUILD_FLOW), skill `ag32-build-flash`.
+Re-scoped 2026-10-26 after the board was identified (AG32VF303CCT6, LQFP-48; docs/ag32/BOARD.md §0). The first flash of the new design was approved by the owner in the same message
+(via the `ag32-build-flash` skill script). Original plan (USB-serial source on PIN_66, QModMaster) is dropped: the 100-pin pin numbers do not exist on this chip.
 
-Goal: see **real RS-485 framing on real hardware as early as possible**: the FPGA core in SNIFF mode, firmware prints one human-readable line per frame over UART0 (COM17 through the DAP-Link), tested with a plain USB-serial adapter as the traffic source. No transceiver, no host tool, no USB CDC yet.
+## Goal
 
-## 1. Safety scope of this phase
+Prove on the real chip, with nothing connected to PIN_25/26/27: the CPU ↔ FPGA register path (AHB window, bridge, `regs`), the event stream and its timestamps, the transmitter, CRC handling, and that
+DE stays low. Also measure how fast the DAP-Link virtual COM port (UART0) can run (answers OPEN_QUESTIONS E6).
 
-- `CTRL.mode` is **SNIFF only**, in the firmware (no code path writes another mode) and by the hardware: the FPGA wrapper of this phase has **no `rs485_txd` and no `rs485_de` pin**: they are not declared in the `.ve`, so no package pin is driven by the core at all and nothing can drive the bus. (The core still contains them; the wrapper leaves them unconnected, the synthesis removes the dead logic.)
-  Later phases add the two pins with the DE pull-down on the PCB (docs/tx_path.md §1.5). The pin map for TX / DE is documented now in `docs/ag32/PINMAP.md` with `[U]` placeholders.
-- The only new pin is the input `rs485_rxd` (weak pull-up in the `.asf`, so a floating pin idles high instead of producing random characters).
-- The adapter must be **3.3 V logic** (OPEN_QUESTIONS B6). Its RX wire stays unconnected. Common GND. The AG32 pin must not be fed 5 V.
-- Hard rules unchanged: no option bytes, no read-protection change, local git only, SDK read-only, `backups/` never committed.
+## Design
 
-## 2. What is built
+| Item | Decision |
+|---|---|
+| Logic device / pins | `AGRV2KL48`; `rs485_rxd` PIN_25 (internal weak pull-up, `rtutap_sniff.asf`), `rs485_txd` PIN_26, `rs485_de` PIN_27; UART0 PIN_30/31. Nothing between `tx_path.de` and the pin. |
+| Wrapper | `platform/ag32/rtutap_sniff/logic/rtutap_platform_ip.v`: reference `ahb2apb`, reset synchronizer, `rtutap_core` (CLK_HZ 100 MHz), `local_int[1:0] = irq`, `slave_ahb_hready = 1`. Tested by `tb/platform` (3 cocotb tests, mutants in `test_platform.py`). |
+| Is LOOPBACK able to transmit with DE low? | **Yes.** `tx_path` runs in LOOPBACK, its TXD feeds the receiver inside the FPGA, `rs485_de = de_core & (mode == ADAPTER)` is 0 (core tests `rtutap_core`, SAT proof `make prove-de`, wrapper test: DE sampled every clock). No RTL change was needed. |
+| Firmware | `platform/ag32/rtutap_sniff/src/`: `main.c` (schedule, polling, non-blocking console ring), `rtutap_fmt.c/.h` (event → text line, pure C, golden-tested on the PC by `test/test_fmt.py`), `rtutap_regs.h`. No interrupts: polling (the IRQ path is covered by the wrapper test). |
+| Phases (repeat) | SNIFF 6 s (RX pin only; expects no frame; a jumper PIN_25–GND gives `line_low_long`) → LOOPBACK 20 s of 200 ms cycles at **9600 8E1**: request `01 03 00 00 00 01`+CRC (`84 0A`), TX_DONE, 20 ms, response `01 03 02 12 34`+CRC, every 5th cycle 20 ms later a frame with a bad CRC (`DE AD`, append off). LOOPBACK is not able to see the RX pin (the mux selects the transmitter), hence the separate SNIFF phase. |
+| Console | one line per frame / TX_DONE / OVERFLOW / status edge on UART0 (COM17, 115200), e.g. `[0.012345] len=8 CRC=OK TX gap=- ...  01 03 00 00 00 01 84 0A`; statistics every 10 s. Keys on UART0: `B` = baud sweep, `S` = statistics. |
+| Baud sweep | firmware announces `BAUDTEST <b> start` at 115200, waits 600 ms, switches UART0 to `b`, sends 200 numbered 64-byte lines, returns to 115200 (`... end`). The PC script re-opens the port at `b` and checks every line (`scripts/baud_sweep.ps1`). Bauds: 230400, 460800, 921600, 1 M, 1.5 M, 2 M, 3 M. |
 
-| Part | Content | Where |
+## Pass criteria (checked by `scripts/check_selftest.py` on a captured log)
+
+1. Every LOOPBACK request line shows `len=8 CRC=OK TX` with bytes `01 03 00 00 00 01 84 0A`, every response `len=7 CRC=OK TX` `01 03 02 12 34 <crc>`; every 5th cycle one `len=7 CRC=BAD TX`.
+2. Request → response gap (the `gap=` field of the response line) ≈ the firmware delay: 20 ms + one frame time of jitter-free polling (accept 20.0 … 21.5 ms).
+3. TX_DONE lines `bytes=8 flags=none` / `bytes=7 flags=none`; no `collision`, `echo_missing`, `OVERFLOW`, `ev_overflow`, `stream_errors`, `console_dropped_lines`.
+4. SNIFF phases: no frame line while PIN_25 is idle (pull-up).
+5. With the optional jumper PIN_25 → GND: `line_low_long ASSERTED` during the SNIFF phase, `CLEARED` after removing it (and one break frame line).
+6. DE (PIN_27) and TXD (PIN_26) on a logic analyzer during power-up, FPGA configuration and flashing: DE low, TXD idle high — **bench check by the owner** (docs/hw_test.md §5); the firmware cannot see it.
+
+## Sign-off before the first flash (CLAUDE.md)
+
+Build only passed (AGRV2KL48: 1400 LUT4 = 66 %, 3/4 M9K, pins bound). Gates for the real wrapper: 3-seed native synthesis (`run_synth.ps1 -Seeds 666,1,2`): all seeds meet 100 MHz, min Fmax ≥ 105 MHz,
+LUT4 ≤ 1478. If not met: stop and report (fallback: lower SYSCLK, docs/synth_native.md).
+
+Flash policy: the owner approved the first flash of this design (2026-10-26); re-flashing the trial projects' logic + firmware through the skill stays allowed for this session. The skill script checks the narrow
+`pio -t logic` exception (address 0x80027000, board agrv2k_103, no option-byte text); anything else: stop and ask. If UART0 is dead after the flash, restore `ag32_probe` through the skill and report.
+
+## Results
+
+### Wrapper simulation (`make test-platform`, 2026-10-26)
+
+3 cocotb tests on `rtutap_platform_ip` + reference `ahb2apb` + `rtutap_core` (AHB master model, TXD pin decoded as 8E1 UART independently, `rs485_de` and `slave_ahb_hready` / `local_int[3:2]` checked in every clock):
+`ahb_register_access` (VERSION, CLK_HZ, CTRL/LINE read-back, TS counter advances, asynchronous `resetn` clears everything), `loopback_request_response` (request/response/bad-CRC frames as the firmware sends them,
+bytes on PIN_26 = register writes, own_tx on every character, TX_DONE counts 8/7/7, gap ≈ firmware delay, DE low), `sniff_rx_pin_irq_and_line_low` (frame on PIN_25, `local_int[0]` = event irq, `local_int[1]` = fault irq,
+`line_low_long` follows the pin and a held-low line gives one break frame, no spurious frame with the pin idle, nothing transmitted in SNIFF). Plus `test_firmware_formatter` (the firmware's `rtutap_fmt.c` built on the PC with
+ASan/UBSan against golden lines: frames, ERR flags, TX_DONE flags, OVERFLOW, stream errors, TS rollover, > 256-byte frames, restart).
+
+Mutation check (`make mutate-platform`, wall 250 s): **20/20 caught**. Not covered by a mutant (and so by nothing in simulation): the reset synchronizer's release timing (async assert / sync release is identical in a cycle simulation) —
+it is covered by the timing analysis of the real flow only.
+
+| Mutant (wrapper) | Caught by |
+|---|---|
+| `we_in_access_phase` | loopback_request_response |
+| `re_in_access_phase` | all 3 tests |
+| `we_ignores_pwrite` | ahb_register_access |
+| `addr_shifted` | all 3 tests |
+| `addr_byte_bits` | all 3 tests |
+| `wdata_zero` | all 3 tests |
+| `pready_stuck_high` | all 3 tests |
+| `prdata_zero` | all 3 tests |
+| `irq_swapped` | sniff_rx_pin_irq_and_line_low |
+| `irq_on_upper_lines` | sniff_rx_pin_irq_and_line_low |
+| `irq_not_connected` | sniff_rx_pin_irq_and_line_low |
+| `slave_hready_low` | all 3 tests |
+| `bridge_reset_polarity` | all 3 tests |
+| `core_reset_never_asserted` | ahb_register_access |
+| `core_reset_inverted` | all 3 tests |
+| `clk_hz_wrong` | ahb_register_access |
+| `rxd_tied_high` | sniff_rx_pin_irq_and_line_low |
+| `pslverr_stuck` | all 3 tests |
+| `de_through_logic` | all 3 tests |
+| `txd_inverted` | loopback_request_response |
+
+### Native synthesis of the complete design (`platform/ag32/rtutap_sniff/run_synth.ps1 -Seeds 666,1,2`, device AGRV2KL48, build only)
+
+| | Result | Gate |
 |---|---|---|
-| FPGA platform wrapper | `rtutap_platform_ip.v`: the reference `ahb2apb` bridge → `rtutap_core` register bus (APB setup = `we`/`re`, `pready = ready`, `prdata = rdata`, docs/registers.md), reset synchronizer (`resetn` async → `rst`), `irq[0]` → `local_int[0]`, `irq[1]` → `local_int[1]`, `slave_ahb_hready = 1`; `rs485_rxd` as the only pin. `CLK_HZ = 100 MHz`. | `platform/ag32/rtutap_sniff/logic/` (new PlatformIO project, copy of `ag32_probe`) |
-| `.ve` | `SYSCLK 100`, `HSECLK 8`, `UART0` pins (PIN_69 / PIN_68), `rs485_rxd PIN_xx:INPUT` | `rtutap_sniff.ve` |
-| Firmware | `main.c` (init, event drain, formatting), `rtutap_regs.h` (the register map as C constants, from docs/registers.md) | `platform/ag32/rtutap_sniff/src/` |
-| PC-side tools | `scripts/uart_baud_test.py` (E6), `scripts/modbus_source.py` (frame generator for the adapter), `scripts/check_sniff_log.py` (compares the firmware log with the frames sent) — Python from `%USERPROFILE%\.platformio\penv` (has pyserial) | `scripts/` |
-| Docs | `docs/ag32/PINMAP.md` (pins), `docs/hw_test.md` §5 (this phase's checklist + results), results of the baud test | `docs/` |
+| LUT4 (Supra) / generic (Yosys map) | **1400** (66.3 % of 2112) / 1393 | <= 1478 (70 %) -> met |
+| Registers | 948 (44 %) | – |
+| Block RAM | 3 of 4 | – |
+| Fmax post-route, seed 666 / 1 / 2 | **118.9 / 117.0 / 116.6 MHz** (worst path `u_fd.gus[2]` -> `u_fd.in_frame`, slack 1.59 ns at 100 MHz, seed 666) | all seeds >= 100 MHz, min >= 105 MHz -> **met** |
 
-**Firmware behaviour** (one `main` loop + one interrupt):
-1. Read VERSION and CLK_HZ and check them (print a banner: version, `DEVICE_ID`, `SYSCLK`, `CLK_HZ`). Compute `baud_inc = round(16 · baud · 2^32 / CLK_HZ)` (64-bit integer math), write LINE_CFG (default 8E1 as Modbus RTU, compile-time option for 8N2 / 8N1), BAUD_CFG (default 9600), TIMING 0, DE_TIMING (unused), then `CTRL = run | SNIFF | irq_ev_en | irq_flt_en`.
-2. `LOCAL_INT0_isr` drains EVENT_LO / EVENT_HI into a **RAM ring** (4096 events = 32 KB, as in the SPEC's buffer plan) until `STATUS.ev_nonempty` is 0; it only moves words (no formatting, no printf).
-3. The main loop turns events into text: it assembles SOF / BYTE / EOF into a frame buffer (up to 256 bytes) and prints, **per frame**, one line at the EOF:
-   `[12.345678] len=8 CRC=OK  +0.231ms  01 03 00 00 00 01 84 0A`
-   `[12.346912] len=5 CRC=BAD ERR=par,gap  01 03 02 00`   — timestamp = SOF time in seconds (µs resolution, 40-bit counter, TS_ROLLOVER events extend it), `+x.xxxms` = gap since the previous frame's EOF, `ERR=` lists parity / framing / gap-violation / too_short / too_long / overflow_in_frame, `CRC=OK|BAD` from `EOF.crc_ok`.
-   Plus: `[t] LINE LOW (bus held low > t3.5: check wiring / bias)` and `[t] LINE OK` on the edges of `STATUS.line_low_long`; `[t] OVERFLOW lost=N` for each OVERFLOW event and `[t] FIFO DROPS=N (DROP_COUNT)` when the sticky flag is seen (then W1C + clear); `[t] RING FULL, dropped N events` if the CPU ring overflows.
-   Long frames print their bytes in lines of 32. Printing uses `printf` over UART0 (baud = `monitor_speed`, default 115200).
-4. Every 10 s (and on request) a status line: frames, bad CRCs, events, drops, ring high-water mark.
 
-No protocol logic in firmware (SPEC §1): the firmware formats, the FPGA decides frames, flags and times.
-
-## 3. Test setup (no transceiver)
-
-```text
- PC ─USB─► USB-serial adapter (3.3 V) ── TX ─────► AG32 rs485_rxd pin (PIN_xx)          PC ─USB─► DAP-Link ─► SWD (flash) + COM17 ◄─ UART0 (log)
-                                       └─ GND ────► AG32 GND (common)                    adapter RX: not connected
-```
-- The adapter's COM port (name to be told) is opened by `modbus_source.py` / QModMaster / pymodbus at **9600 baud, 8E1** (Modbus default; the same script can do 8N2 / 8N1). A master-only source: the AG32 sees the *requests* (there is no slave; for responses the script also emits raw "response" frames on the same wire, which is what a tap sees from a real slave).
-- `modbus_source.py` sends a **deterministic list of frames** with known gaps: valid FC03 / FC06 / FC16 requests (CRC good), one with a flipped CRC bit, one with a parity error (adapter set to the wrong parity for one character is not possible in hardware, so it uses mark/space parity trick: send that frame with a flipped bit using `serial.PARITY_MARK/SPACE` when the adapter supports it, else the case is covered in simulation only and noted), a 3-byte frame (too short), a gap between t1.5 and t3.5 inside a frame (usable at 9600 baud with a software-timed inter-byte pause of ~ 2.5 ms — Windows timing jitter makes this approximate: the check only requires the flag), a 200-byte frame. It writes `source.log` with the bytes and the host time of each frame.
-- `QModMaster` / `pymodbus` (poll interval 200 ms, FC03) is the "real master" case: the byte-for-byte check is done on what it sends, the timing check against its poll interval.
-- `check_sniff_log.py` reads `source.log` and the log captured from COM17 (host time stamps added by the capture script), and compares frame by frame: bytes, CRC verdict (computed independently), error flags, and **inter-frame times** (firmware `+gap` vs the source's intended gap; poll interval ± Windows jitter for QModMaster).
-
-## 4. UART0 / DAP-Link baud-rate measurement (answers E6)
-
-The DAP-Link's virtual COM port limits how fast the event log can be carried. Measured with a test build of the same project (`-DBAUDTEST`):
-- Boot at 115200. The PC sends the line `BAUD <n>`; the firmware answers `OK <n>` at the old rate, switches UART0 (`UART_Init` with the new divider) and **reverts to 115200 by itself after 3 s without a valid `PING`** (so a rate that does not work never locks the log channel).
-- At the new rate the PC sends `PING`; the firmware streams 64 KB of a known sequence (LFSR bytes in lines with a sequence number and checksum); the PC counts framing errors, lost / corrupt lines and the achieved throughput. Rates tried: 115200, 230400, 460800, 921600, 1 M, 1.5 M, 2 M, 3 M (and the closest divider error is printed: `ibrd = pclk / baud / 16`, 6-bit fraction; pclk = SYSCLK / (PBUS_DIVIDER + 1), the real `PBUS_DIVIDER` is read and printed).
-- Result = the highest rate with **zero errors in three consecutive 64 KB runs**, in `docs/hw_test.md` and `docs/ag32/OPEN_QUESTIONS.md` (E6 closed). Also recorded: whether UART0 **RX** works through the DAP-Link (the command channel needs it; fallback if not: one test build per baud rate, selected by the compile-time macro).
-- The firmware's normal log rate afterwards = that rate if > 115200 (a `monitor_speed` setting), otherwise 115200 with the numbers in §6 as the limit for a 9600-baud bus.
-
-## 5. Order of work
-
-1. **Build only** (no board access): project `platform/ag32/rtutap_sniff` from `ag32_probe`; wrapper IP; `.ve` with `rs485_rxd` on the pin we agree on; native build via the skill script **without** `-Flash`: resources, 3-seed Fmax of the real wrapper (expected ≈ the `ag32_core_synth` numbers: ~1430 LUT4, ≥ 105 MHz) — **if the sign-off rule fails, stop and report**.
-2. Simulation-side check of the wrapper (the APB mapping is the only new RTL): a small cocotb test of `rtutap_platform_ip` with an AHB/APB master model (reads VERSION, writes CTRL, reads an event) before any board time; its mutants (APB `we`/`re` wiring, `pready` wiring, reset synchronizer, `irq` → `local_int`). This is the one new RTL module of the phase.
-3. Firmware + PC scripts written and run against the simulation where possible (the C formatting code is compiled for the PC and fed with an event dump from the Phase 5 simulation: `tb` dumps → `host-side build of the formatter` → text compared with the expected lines; this catches formatting errors without the board).
-4. **Ask once, then flash** (this plan's approval = the OK for the first flash, see §7): `build_flash.ps1 -Logic -Flash` through the skill; the guards (board `agrv2k_103`, config address `0x80027000`, expected log line, no option-byte text) stay; `reset_run_uart.ps1` shows the banner. No traffic yet: VERSION / CLK_HZ / `bus_idle` after t3.5 / counters check.
-5. Traffic from the adapter, §3 tests; baud test, §4. Record everything in `docs/hw_test.md` and `docs/ag32/`.
-6. Commit locally.
-
-## 6. Pass criteria
-
-1. **Byte for byte:** every frame the source sent appears once in the log with identical bytes, in order, no extra / missing frames, at 9600 baud for ≥ 10 minutes of QModMaster / pymodbus polling and for the deterministic list (≥ 100 frames).
-2. **CRC flags:** `CRC=OK` for all valid frames, `CRC=BAD` for the corrupted ones; error flags (`too_short`, `gap`, `par`) as injected where the source can inject them.
-3. **Timing plausible:** the firmware gap between consecutive frames matches the source's intended gap within the host's jitter (poll interval ± a few ms) and the frame duration matches `len × 11 bits / 9600`; timestamps never go backwards; `t3.5` at 9600 baud (E1: 4.0 ms) separates frames.
-4. **No loss:** no `OVERFLOW`, `DROPS` or `RING FULL` line in a normal run; a deliberate stall test (stop printing for 1 s) shows the ring absorbing it.
-5. **Stuck-low:** unplugging / grounding the adapter wire for > t3.5 gives the `LINE LOW` line and `LINE OK` after the release.
-6. **Safety:** DE and TX pins absent from the design; `CTRL.mode` read back = SNIFF in the status line.
-7. **E6 answered** (§4) and recorded.
-
-## 7. Flash policy and restore
-
-- **Approval of this plan = the one OK for the first flash of the new design in this session** (CLAUDE.md: "ask once per session"). Flashing uses only `build_flash.ps1 -Logic -Flash` (the narrow `pio -t logic` exception with its guards); `-Flash` happens after the build passes and I report the build numbers. If a guard prints `STOP and ask the user`, I stop.
-- **Restore path (needs a fresh OK, unchanged):** `backups/ag32_flash_256KB_*_a.flashdump.bin` (vendor firmware, SHA-256 in the skill) written back with the OpenOCD `flash write_image erase … 0x80000000` command of the skill's §3, never an option-byte command. **The restore procedure has not been tested on this hardware yet** (SKILL §3); I will run `flash probe` / `verify_image` of the dump against the flash *read-only* (no write) as part of step 4 so the file and the path are known good before the first write.
-- Anything else that writes the board (restore, `mass_erase`, any non-skill write) and any Windows driver change still needs a fresh OK.
-
-## 8. Risks and open points (the first three need your answer)
-
-1. **Which AG32 pin takes the adapter's TX?** The RS-485 pins of your PCB are still **[U]** (OPEN_QUESTIONS B1). I propose **PIN_66 (`UART1_UARTRXD` on the SDK reference board)** if it is accessible on your board, otherwise any assignable pin you can reach on a header (assignable set: BOARD.md §4; avoid PIN_68/69 = UART0 to the DAP-Link, PIN_70/71 = USB, 14 / 94 = NRST / BOOT0). Tell me the pin (schematic or silkscreen) and I put it in the `.ve` and PINMAP.md.
-2. **Adapter:** COM port name, confirm 3.3 V logic, and which Modbus serial settings you want on QModMaster (8E1 is the Modbus default; 8N2 also valid).
-3. **UART0 RX through the DAP-Link:** I assume the command channel for the baud test works; if the probe passes only TX, the baud test uses one build per rate.
-4. The weak pull-up on `rs485_rxd` makes a floating wire idle high; with the adapter connected and powered down (adapter TX tri-stated) the line stays high too.
-5. The wrapper adds only wiring (+0 … 10 LUT4 beyond `ag32_core_synth`, docs/synth_native.md); Fmax is re-measured on the real wrapper (3 seeds) before flashing.
-6. At 9600 baud the log rate (≈ 60 characters per frame line) fits easily in 115200 baud; for high bus baud rates it does not (92 kB/s of events vs 11.5 kB/s): that is the Phase 6 compact-record TODO, not part of 7a.
-7. Windows timing jitter limits what the adapter can do for gap tests (t1.5 / t3.5 at 9600 baud are 1.7 / 4.0 ms); the check there is "flag present", not an exact gap.
-
-## 9. Decisions I need from you
-
-| # | Decision | Recommendation |
-|---|---|---|
-| P1 | The RX pin (§8.1) and the adapter details (§8.2) | tell me, then I proceed |
-| P2 | Approve the plan = the OK for the first flash via the skill (build first, numbers reported before the flash) | yes |
-| P3 | Test-first order: wrapper simulation test + host build of the formatter before the board (§5 steps 2–3) | yes |
-| P4 | Log line format of §2 (add `+gap`, `ERR=` list) | yes |

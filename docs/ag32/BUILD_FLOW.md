@@ -270,3 +270,7 @@ SCRATCH write/read 0xa5a5c3c3 OK
 [1] COUNTER 101741936 -> 111742075  delta=10000139 ...
 ```
 So: AHB→APB window at `0x60000000` works for reads and writes from the CPU; the FPGA counter runs at exactly `bus_clock` = 100 MHz. Not measured yet: register access latency in CPU cycles, interrupt path.
+
+## 9. Pin numbers and the logic device (2026-10-26)
+
+The chip on the board is LQFP-48 (docs/ag32/BOARD.md §0). The `.ve` pin numbers are looked up in the table of `board_logic.device`: the Phase 7a project uses **`AGRV2KL48`** with LQFP-48 pins (`UART0_UARTRXD PIN_31`, `UART0_UARTTXD PIN_30`, `rs485_rxd PIN_25`, `rs485_txd PIN_26`, `rs485_de PIN_27`). The earlier trials (`ag32_probe` and the synthesis-only trials) use `AGRV2KL100` with the 100-pin reference numbers (`PIN_68/69`); `ag32_probe` printed on UART0 anyway (UART0 is a fixed-function pad pair) and no other pin is used. Their `.ve` files are left unchanged (verified build).

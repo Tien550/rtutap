@@ -89,3 +89,8 @@ platform/ag32/trial/ag32_core_synth/logic/*.v
 !platform/ag32/trial/ag32_core_synth/logic/core_synth_ip.v
 !platform/ag32/trial/ag32_core_synth/logic/ahb2apb.v
 platform/ag32/trial/ag32_core_synth/logic/core_synth.*
+# ---- Phase 7a project: rtl/ modules are copied into logic/ by build.ps1; generated top-level files ----
+platform/ag32/rtutap_sniff/logic/*
+!platform/ag32/rtutap_sniff/logic/rtutap_platform_ip.v
+!platform/ag32/rtutap_sniff/logic/ahb2apb.v
+!platform/ag32/rtutap_sniff/logic/rtutap_sniff.asf
