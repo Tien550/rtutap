@@ -7,6 +7,7 @@ $sp = New-Object System.IO.Ports.SerialPort $Port, 115200, 'None', 8, 'One'
 $sp.ReadTimeout = 200; $sp.DtrEnable = $false; $sp.RtsEnable = $false; $sp.ReadBufferSize = 1MB
 try { $sp.Open() } catch { "Cannot open ${Port}: $($_.Exception.Message)"; exit 2 }
 $results = @()
+$carry = ''
 function Read-Text([int]$maxMs, [scriptblock]$stop, [int]$silenceMs) {
   $sw = [Diagnostics.Stopwatch]::StartNew(); $last = 0; $acc = ''
   while ($sw.ElapsedMilliseconds -lt $maxMs) {
@@ -21,7 +22,8 @@ try {
   $sp.DiscardInBuffer(); $sp.Write('B')
   $go = $true
   while ($go) {
-    $t = Read-Text 20000 { param($a) $a -match 'BAUDTEST (\d+) start' -or $a -match 'BAUDSWEEP done' } 0
+    $t = $carry
+    if ($t -notmatch 'BAUDTEST (\d+) start' -and $t -notmatch 'BAUDSWEEP done') { $t += Read-Text 20000 { param($a) $a -match 'BAUDTEST (\d+) start' -or $a -match 'BAUDSWEEP done' } 0 }
     if ($t -match 'BAUDSWEEP done') { break }
     if ($t -notmatch 'BAUDTEST (\d+) start') { 'no BAUDTEST line from the firmware (is it running the Phase 7a build?)'; break }
     $b = [int]$Matches[1]
@@ -36,7 +38,9 @@ try {
       } elseif ($l.Length -gt 3) { $bad++ }
     }
     $sp.BaudRate = 115200; $sp.DiscardInBuffer()
-    $null = Read-Text 4000 { param($a) $a -match "BAUDTEST $b end" -or $a -match 'BAUDSWEEP done' } 0
+    $e = Read-Text 4000 { param($a) $a -match "BAUDTEST $b end\r?\n" -or $a -match 'BAUDSWEEP done' } 0
+    $carry = ''   # the next "start" line often arrives in the same read as this "end" line: keep what follows it
+    if ($e -match "BAUDTEST $b end\r?\n([\s\S]*)") { $carry = $Matches[1] } elseif ($e -match 'BAUDSWEEP done') { $carry = $e }
     $results += [pscustomobject]@{ Baud = $b; Good = $good; Bad = $bad; Missing = 200 - $good; Verdict = $(if ($good -eq 200 -and $bad -eq 0) { 'OK' } else { 'FAIL' }) }
   }
 } finally { $sp.BaudRate = 115200; $sp.Close() }

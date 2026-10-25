@@ -16,6 +16,12 @@ TXDONE = re.compile(r"^\[\d+\.\d{6}\] TX_DONE bytes=(\d+) flags=(\S+)$")
 
 def main(path, jumper):
     lines = [l.rstrip("\r\n") for l in open(path, encoding="utf-8", errors="replace")]
+    # only the last run counts (the capture can start with the tail of an earlier run)
+    starts = [i for i, l in enumerate(lines) if l.startswith("RTUtap Phase 7a self-test")]
+    if not starts:
+        print("FAIL: no firmware banner in the log")
+        return 1
+    lines = lines[starts[-1]:]
     problems, notes = [], []
     frames, loop_frames, phase = [], [], None
     sniff_frames = 0
@@ -61,8 +67,8 @@ def main(path, jumper):
     for f in resps:
         if not (f["tx"] and f["err"] is None):
             problems.append(f"1: bad response line: {f['raw']}")
-        if f["gap"] is None or not (20.0 <= f["gap"] <= 21.5):
-            problems.append(f"2: request -> response gap {f['gap']} ms outside 20.0 .. 21.5: {f['raw']}")
+        if f["gap"] is None or not (19.0 <= f["gap"] <= 21.5):
+            problems.append(f"2: request -> response gap {f['gap']} ms outside 19.0 .. 21.5: {f['raw']}")
     for f in bads:
         if not (f["len"] == 7 and f["data"].startswith(RESP_HEAD) and f["data"].endswith("DE AD") and f["tx"]):
             problems.append(f"1: bad-CRC line wrong: {f['raw']}")

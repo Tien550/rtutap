@@ -111,9 +111,10 @@ static void poll_key(void) {
   if (!UART_IsRxFifoEmpty(UART0)) key_pending = UART_ReceiveData(UART0);
 }
 
+// microsecond timer: the SDK's 1 ms tick made a nominal 20 ms wait end up to 1 ms early (measured 19.78 ms, docs/phase7a_plan.md)
 static void pump(uint32_t ms) {
-  uint32_t t0 = UTIL_GetMSec();
-  do { drain(); con_service(); poll_key(); } while ((uint32_t)(UTIL_GetMSec() - t0) < ms);
+  uint32_t t0 = UTIL_GetUSec();
+  do { drain(); con_service(); poll_key(); } while ((uint32_t)(UTIL_GetUSec() - t0) < ms * 1000u);
 }
 
 // wait until the transmitter has reported TX_DONE (counted by the formatter) or 100 ms pass
@@ -145,6 +146,12 @@ static void status_line(void) {
   note_u("STATUS console_dropped_lines=", con_dropped_lines, "");
 }
 
+// UART_SetBaudRate only writes IBRD / FBRD; as on the PL011 the divisor takes effect with a write to LCR_H (the sweep found this on the first run: no change of baud without it)
+static void uart0_set_baud(uint32_t baud) {
+  UART_SetBaudRate(UART0, (UART_BaudRateTypeDef)baud);
+  UART0->LCR_H = UART_LCR_DATABITS_8 | UART_LCR_STOPBITS_1 | UART_LCR_PARITY_NONE | UART_LCR_FIFO_16;
+}
+
 // ---- baud sweep of the DAP-Link COM port (key 'B') -------------------------------------------------------------------------------------------------
 static void baud_sweep(void) {
   static const uint32_t bauds[] = { 230400, 460800, 921600, 1000000, 1500000, 2000000, 3000000 };
@@ -154,7 +161,7 @@ static void baud_sweep(void) {
     note_u("BAUDTEST ", b, " start");
     con_flush();
     UTIL_IdleMs(600);                                       // the PC re-opens the port at b
-    UART_SetBaudRate(UART0, (UART_BaudRateTypeDef)b);
+    uart0_set_baud(b);
     for (unsigned seq = 0; seq < 200u; seq++) {
       char t[96]; unsigned n = 0;
       t[n++] = 'B'; t[n++] = 'T'; t[n++] = ' ';
@@ -166,7 +173,7 @@ static void baud_sweep(void) {
       con_flush();
     }
     UTIL_IdleMs(100);
-    UART_SetBaudRate(UART0, (UART_BaudRateTypeDef)115200);
+    uart0_set_baud(115200);
     UTIL_IdleMs(600);                                       // the PC returns to 115200
     note_u("BAUDTEST ", b, " end");
     con_flush();

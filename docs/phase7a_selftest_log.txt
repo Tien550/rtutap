@@ -1,0 +1,52 @@
+# UART0/COM17 excerpt of the first hardware run of rtutap_sniff (2026-10-26): first 40 lines + the first statistics block. Checked by scripts/check_selftest.py (PASS).
+RTUtap Phase 7a self-test (AG32, LOOPBACK/SNIFF, DE must stay low)
+DEVICE_ID=1075838977
+SYSCLK=100000000 Hz
+VERSION=65537 OK
+CLK_HZ=100000000 OK
+== phase SNIFF (PIN_25 idle: no frame expected; jumper to GND -> line_low_long) ==
+== phase LOOPBACK (9600 8E1, request / response / every 5th cycle a bad-CRC frame) ==
+[0.039388] TX_DONE bytes=8 flags=none
+[0.030175] len=8 CRC=OK TX gap=-  01 03 00 00 00 01 84 0A
+[0.067792] TX_DONE bytes=7 flags=none
+[0.059733] len=7 CRC=OK TX gap=+20.345ms  01 03 02 12 34 B5 33
+[0.239335] TX_DONE bytes=8 flags=none
+[0.230123] len=8 CRC=OK TX gap=+162.331ms  01 03 00 00 00 01 84 0A
+[0.267714] TX_DONE bytes=7 flags=none
+[0.259654] len=7 CRC=OK TX gap=+20.319ms  01 03 02 12 34 B5 33
+[0.439244] TX_DONE bytes=8 flags=none
+[0.430032] len=8 CRC=OK TX gap=+162.318ms  01 03 00 00 00 01 84 0A
+[0.467617] TX_DONE bytes=7 flags=none
+[0.459557] len=7 CRC=OK TX gap=+20.313ms  01 03 02 12 34 B5 33
+[0.639153] TX_DONE bytes=8 flags=none
+[0.629941] len=8 CRC=OK TX gap=+162.324ms  01 03 00 00 00 01 84 0A
+[0.667526] TX_DONE bytes=7 flags=none
+[0.659466] len=7 CRC=OK TX gap=+20.313ms  01 03 02 12 34 B5 33
+[0.839055] TX_DONE bytes=8 flags=none
+[0.829843] len=8 CRC=OK TX gap=+162.317ms  01 03 00 00 00 01 84 0A
+[0.867428] TX_DONE bytes=7 flags=none
+[0.859368] len=7 CRC=OK TX gap=+20.313ms  01 03 02 12 34 B5 33
+[0.895794] TX_DONE bytes=7 flags=none
+[0.887734] len=7 CRC=BAD TX gap=+20.306ms  01 03 02 12 34 DE AD
+[1.039322] TX_DONE bytes=8 flags=none
+[1.030110] len=8 CRC=OK TX gap=+134.316ms  01 03 00 00 00 01 84 0A
+[1.067695] TX_DONE bytes=7 flags=none
+[1.059635] len=7 CRC=OK TX gap=+20.313ms  01 03 02 12 34 B5 33
+[1.239225] TX_DONE bytes=8 flags=none
+[1.230013] len=8 CRC=OK TX gap=+162.318ms  01 03 00 00 00 01 84 0A
+[1.267597] TX_DONE bytes=7 flags=none
+[1.259537] len=7 CRC=OK TX gap=+20.312ms  01 03 02 12 34 B5 33
+[1.439134] TX_DONE bytes=8 flags=none
+[1.429921] len=8 CRC=OK TX gap=+162.324ms  01 03 00 00 00 01 84 0A
+[1.467506] TX_DONE bytes=7 flags=none
+...
+STATUS frames=220
+STATUS bad_crc=20
+STATUS tx_frames=220
+STATUS tx_done=220
+STATUS overflow_events=0
+STATUS lost_events=0
+STATUS stream_errors=0
+STATUS orphan_bytes=0
+STATUS drop_count=0
+STATUS console_dropped_lines=0

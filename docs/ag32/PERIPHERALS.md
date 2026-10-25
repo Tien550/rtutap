@@ -97,7 +97,7 @@ Echo loop → replace with: `n = tud_cdc_read(buf, sizeof buf)` → write to log
 | `void UART_InitBaud(UART_TypeDef *, uint32_t ibrd, uint32_t fbrd, …)` | `uart.h:223-229`, `uart.c:24-40` |
 | `void UART_DeInit(UART_TypeDef *)` | `uart.h:231` |
 | `void UART_SetBaudRateFreq(UART_TypeDef *, UART_BaudRateTypeDef, uint32_t freq)` — for UART-compatible IPs in logic clocked from `BOARD_BUS_FREQUENCY` | `uart.h:232`, `uart.c:50-57` |
-| `void UART_SetBaudRate(UART_TypeDef *, UART_BaudRateTypeDef)` | `uart.h:233` |
+| `void UART_SetBaudRate(UART_TypeDef *, UART_BaudRateTypeDef)` — writes only IBRD/FBRD; **the new divisor takes effect only after a write to `LCR_H`** (PL011 behaviour, [V] on the board 2026-10-26: UART0 stayed at 115200 until `LCR_H` was rewritten) | `uart.h:233` |
 | `ReturnCodeTypedef UART_SendCh / UART_Send(uart, const unsigned char *p, unsigned num) / UART_SendStr` (blocking) | `uart.h:235-237` |
 | `unsigned UART_ReceiveCh(uart, unsigned char *ch, unsigned timeout_ms)`, `UART_Receive(uart, p, num, timeout_ms)` | `uart.h:238-239` |
 | inline: `UART_SetParity/StopBits/FifoLevel/DataBits`, `UART_Enable/Disable`, `UART_EnableLoopBack`, `UART_SetRTS/ClearRTS`, `UART_EnableRTS/EnableCTS`, `UART_IsTxBusy`, `UART_IsRxFifoEmpty/Full`, `UART_IsTxFifoEmpty/Full`, `UART_SetTxIntFifoLevel/SetRxIntFifoLevel(UART_INT_FIFO_1_8TH…7_8TH)`, `UART_EnableInt/DisableInt/ClearInt`, `UART_IsRawIntActive/IsMaskedIntActive`, `UART_SetDmaMode(UART_DMA_NONE/RX/TX/RX_TX)`, `UART_EnableDmaOnError`, `UART_IsFramingError/ParityError/BreakError/OverrunError`, `UART_ClearErrors`, `UART_SendBreak/ClearBreak` | `uart.h:157-214` |
