@@ -3,7 +3,7 @@
 #
 #   make check            toolchain versions
 #   make lint             verilator --lint-only -Wall on every rtl/*.v (+ the self-test DUT) and the DE-pin proof (prove-de)
-#   make prove-de         Yosys SAT proof: the DE pin of tx_path is 0 for every internal state whenever mode != ADAPTER
+#   make prove-de         Yosys SAT proof: the DE pin (tx_path and rtutap_core) is 0 for every internal state unless mode == ADAPTER and run = 1
 #   make test             fast everyday set: test-rtl + test-host (RTL tests marked `full` or `mutation` are skipped)
 #   make mutate           mutation checks (RTL damaged on purpose, the tests must fail on every mutant), all modules
 #   make test-full        everything: fast set + volume runs + full matrix + make mutate (run at every phase gate)
@@ -69,6 +69,7 @@ lint:
 # gate are checked by `make mutate-tx_path`.
 prove-de:
 	@bash scripts/prove_de.sh
+	@bash scripts/prove_de.sh core
 
 test: test-rtl test-host
 

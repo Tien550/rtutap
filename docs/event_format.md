@@ -123,7 +123,7 @@ TX_DONE is not affected: our own transmitter uses the local bit time.
   follows a TS_ROLLOVER but has a timestamp in the upper half of the range (≥ 2^39) was stamped *before* the wrap
   (its emission was delayed) and belongs to the previous epoch.
 - OVERFLOW marks a hole in the stream: words between the last delivered event and the OVERFLOW word were lost.
-  The `DROP_COUNT` register keeps the full 32-bit total; aux/flags only report the count since the previous
+  The `DROP_COUNT` register keeps a 16-bit saturating total (docs/registers.md); aux/flags only report the count since the previous
   OVERFLOW event (flag bit 0 set when it saturated at 4095).
 
 ## Example

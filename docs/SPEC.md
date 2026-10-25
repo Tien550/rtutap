@@ -115,7 +115,7 @@ docs/event_format.md, which is normative; this is the summary):
   - SOF: 0; BYTE: [7:0] data byte, [11:8] = 0
   - EOF: byte count, saturating at 4095; TX_DONE: characters transmitted (CRC included)
   - OVERFLOW: events dropped since the previous OVERFLOW event,
-    saturating at 4095 (DROP_COUNT keeps the full 32-bit total)
+    saturating at 4095 (DROP_COUNT keeps a 16-bit saturating total, decision 2026-10-25)
   - TS_ROLLOVER: rollover epoch counter, low 12 bits
 - [39:0]  timestamp (µs)
   - SOF, BYTE: falling edge of the character's start bit
@@ -232,6 +232,9 @@ baud ∈ {1200, 9600, 19200, 38400, 115200}, unless noted.
      needed for back-to-back SOF + BYTE; reads are lo then hi, matching the register interface). Total 3 of 4 blocks
      (option B) or 2 of 4 (option A); the Supra report decides at the Phase 5 yosys-report step.
 6. Host Python package + CLI + tests + end-to-end with sim dumps.
+   The `host/` decoder must decode the same simulation dumps as the Phase 5 reference decoder in `tb/common`; then decide whether to keep the tb decoder as a cross-check.
+   TODO: an optional **compact per-frame record format** for high bus baud rates (an 8-byte event per character is 92 kB/s at 115200 baud, more than a 115200-baud UART link or a slow
+   host can take): e.g. one record per frame (start timestamp, length, flags, payload, EOF stamp) instead of SOF/BYTE/EOF events. Defined together with docs/host_protocol.md; the FPGA event stream stays as is.
 7. AG32 platform: APB wrapper (start from platform/ag32/trial/ag32_probe),
    host link firmware (USB CDC or UART fallback), pin mapping for RX/TX/DE,
    flashing via the ag32-build-flash skill.

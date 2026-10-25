@@ -84,3 +84,8 @@ platform/ag32/trial/ag32_rtl_synth/logic/tx_path.v
 # generated top-level files of the synth trial (sources: rtl_synth.ve, logic/rtl_synth_ip.v, logic/ahb2apb.v)
 platform/ag32/trial/ag32_rtl_synth/logic/rtl_synth.*
 !platform/ag32/trial/ag32_rtl_synth/logic/rtl_synth_ip.v
+# ---- Phase 5 synthesis-only trial of the whole core ----
+platform/ag32/trial/ag32_core_synth/logic/*.v
+!platform/ag32/trial/ag32_core_synth/logic/core_synth_ip.v
+!platform/ag32/trial/ag32_core_synth/logic/ahb2apb.v
+platform/ag32/trial/ag32_core_synth/logic/core_synth.*

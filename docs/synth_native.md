@@ -64,3 +64,26 @@ LUT4 1070 (was 1079): −9 from the removed combinational enable; the CRC change
 (slack +0.84 / +0.57 / +0.06 ns at 100 MHz, data path 8.4 / 8.7 / 9.2 ns). That is the trial wrapper's "keep every event bit alive" logic — a 64-input XOR behind a 3:1 word mux in one clock — and **it does not exist in the product**: Phase 5 registers the merged event
 (push register, docs/phase5_plan.md §2) before the FIFO. So the 100–109 MHz is a floor set by the measurement harness; the design's own worst path is below it and is unknown until the harness stops being the limit.
 Proposed next step (needs your OK because you asked to report before changing anything else): pipeline the observer in `rtl_synth_ip.v` (register the merged word, XOR in two stages) and re-run the 3 seeds; if the design then still misses 110 MHz, report its real critical path. Otherwise measure the real thing at the end of Phase 5 (registered push, real FIFO).
+
+## Phase 5, first measurement: the whole `rtutap_core` (before the Phase 5 test set)
+
+Trial `platform/ag32/trial/ag32_core_synth` (build only): `core_synth_ip.v` = probe `ahb2apb` bridge + `rtutap_core` + one wrapper register for the RS-485 pins; `run_synth.ps1` (3 seeds, post-routing Fmax).
+RTL as of the first complete version of `event_fifo`, `regs`, `rtutap_core` (registered push stage, registered one-hot read select, no read-back of BAUD/TIMING/DE_TIMING, DROP_COUNT 16 bit).
+
+| | LUT4 | FF | Supra LUT / Reg | M9K | Post-routing Fmax, seeds 666 / 1 / 2 | min / typical |
+|---|---|---|---|---|---|---|
+| bridge + `rtutap_core` | **1441** (68.2 % of 2112; gate ≤ 1478) | 918 | 1450 / 918 | 3 (TX FIFO 1 + event FIFO 2) | 111.2 / 103.6 / 103.0 MHz | **103.0 / 103.6** |
+
+Generic Yosys (`make synth`): `rtutap_core` 1274 LUT4 / 861 FF / 2 memories (early-warning line 1000 crossed, hard limit 1500 ok); `event_fifo` 156 / 120, `regs` 146 / 184, `tx_path` 472, `frame_detector` 380.
+Estimate in docs/phase5_plan.md §5 was ≈ 1365 LUT4 native; measured 1441, **+76 over the estimate, 37 below the gate**. The plan's cut list (merge leg, DROP_COUNT width, read-back) was already partly applied; the remaining candidates are listed in the Phase 5 report.
+
+**Real critical paths (post-routing worst setup path per seed; all three meet 100 MHz, none has margin for the 110 MHz sign-off in every seed):**
+
+| Seed | Fmax | Worst path | Data delay | Slack at 100 MHz |
+|---|---|---|---|---|
+| 666 | 111.2 MHz | `tx_path.cnt[0]` (FIFO byte count) → clock-enable of a flop group | 8.0 ns | +1.01 ns |
+| 1 | 103.6 MHz | event FIFO block RAM output (`u_evf.mem.0.0`) → `regs.rdata[1]` (EVENT_LO/HI read mux) | 9.1 ns | +0.35 ns |
+| 2 | 103.0 MHz | `frame_detector.ce_n[2]` (char_end tick counter) → clock-enable of the gap-counter / `ts_end` group (`ce_done`, fan-out ≈ 70) | 8.9 ns | +0.29 ns |
+
+Three different paths limit the three seeds, i.e. the design is uniformly close to the limit rather than having one bad path: (a) clock-enable fan-out of counters whose enable is a comparison (`ce_done`, `tx_path` count), (b) BRAM clock-to-output feeding the AND-OR read mux in the same clock.
+Candidate fixes (each needs a decision because it reopens a finished module): register `ce_done` (char_end moves one clock, inside the existing quantization); precompute `tx_path`'s count flags; give EVENT_LO/HI one more wait state (a 32-bit hold register for the head word); none is applied yet.
