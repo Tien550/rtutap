@@ -455,7 +455,8 @@ static void usb_line_coding_changed(void) {
 
 static void usb_events(void) {
   static uint32_t mounts_seen;
-  static int usb_configured;
+  static int usb_configured, banner_pending;
+  static uint32_t banner_at;
   uint32_t r; uint8_t stp, par, bits;
   if (rt_usb_stats.mounts != mounts_seen) { mounts_seen = rt_usb_stats.mounts; usb_configured = 1; log_line("USB: configured by the host"); }
   if (rt_usb_take_umount()) {                                // cable pulled / host reset / suspend into unconfigured: nothing queued is meaningful any more
@@ -475,8 +476,12 @@ static void usb_events(void) {
     rt_diag.usb_opens++;
     rt_usb_tx_clear();
     con_head = con_tail = 0;
-    if (cur_mode != MODE_ADAPTER) { rt_cmd_init(&cmdp); print_banner(); print_mode_line(); }
+    if (cur_mode != MODE_ADAPTER) { rt_cmd_init(&cmdp); banner_at = UTIL_GetMSec() + 250u; banner_pending = 1; }   // the banner follows after 250 ms: a host library may purge its receive buffer right after the open
     else log_line("USB: port opened by the host");
+  }
+  if (banner_pending && (int32_t)(UTIL_GetMSec() - banner_at) >= 0) {
+    banner_pending = 0;
+    if (cur_mode != MODE_ADAPTER && rt_usb_open()) { print_banner(); print_mode_line(); }
   }
 }
 
