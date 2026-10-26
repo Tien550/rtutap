@@ -171,11 +171,11 @@ The firmware includes an autonomous **traffic generator** designed specifically 
      - ESP32 console log: `[<ms>] TX [GEN REQ] (8 bytes): 01 03 00 00 00 01 84 0A`
      - RTUtap firmware monitor: `[<ts>] len=8 CRC=OK  01 03 00 00 00 01 84 0A`
      - RTUtap host tool (`rtutap sniff`): `REQ  #0001  1  0x03  ReadHoldingRegs(addr=0, count=1)`
-  2. **Response Frame** (time $T + 20\ \text{ms}$):
+  2. **Response Frame** (starts 20 ms after the START of the request, i.e. at time $T + 20\ \text{ms}$; the request itself lasts 9.2 ms at 9600 8E1 and 5.7 ms at 19200 8N2, so **RTUtap measures about 10.8 ms (9600) or about 15 ms (19200 8N2) between the request END and the response start. That is correct, not an error.** Measured 2026-10-26: 9.78 .. 10.85 ms at 9600 8E1, 14.67 .. 15.42 ms at 19200 8N2):
      `01 03 02 12 34 B5 33` (7 bytes, response value `0x1234`).
      - ESP32 console log: `[<ms>] TX [GEN RSP] (7 bytes): 01 03 02 12 34 B5 33`
-     - RTUtap firmware monitor: `[<ts>] len=7 CRC=OK  01 03 02 12 34 B5 33  rsp=+20.0ms`
-     - RTUtap host tool (`rtutap sniff`): `RSP  #0001  1  0x03  ReadHoldingRegsResp(1 regs: 0x1234)  rsp=+20.0ms`
+     - RTUtap firmware monitor: `[<ts>] len=7 CRC=OK  01 03 02 12 34 B5 33  rsp=+10.8ms` (9600 8E1)
+     - RTUtap host tool (`rtutap sniff`): `RSP  #0001  1  0x03  ReadHoldingRegsResp(1 regs: 0x1234)  rsp=10.83ms` (9600 8E1)
   3. **Deliberately Corrupt CRC Frame** (every 5th cycle at time $T + 40\ \text{ms}$):
      `01 03 02 12 34 DE AD` (7 bytes, corrupted CRC `DE AD` instead of `B5 33`).
      - ESP32 console log: `[<ms>] TX [GEN BAD_CRC] (7 bytes): 01 03 02 12 34 DE AD [BAD_CRC]`

@@ -1,3 +1,6 @@
+// Copied unchanged from the AgRV PlatformIO platform examples (platforms/AgRV/examples/ahb_slave/logic/ahb2apb.v).
+// SPDX-License-Identifier: Apache-2.0   (as declared by that platform's platform.json; full text: LICENSES/Apache-2.0.txt, notice: THIRD_PARTY.md).
+// The vendor's own terms were not separately reviewed. Only this comment was added; the logic is the vendor's.
 module ahb2apb #(parameter integer
   ADDR_BITS = 32,
   DATA_BITS = 32

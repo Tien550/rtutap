@@ -95,6 +95,10 @@ rtutap sniff --port COM21 --csv capture.csv --jsonl capture.jsonl
 rtutap sniff --port COM21 --format events --baud 115200
 ```
 
+#### Bus configuration banner (check it before you trust a decode)
+When the port is opened the firmware prints `BUS CONFIG <baud> 8<N|E|O><1|2> (source: ...)` and the mode line (`== mode SNIFF ... bus 9600 8E1 ==`); `rtutap sniff` shows both as `[device] ...` lines. The `source` says where the configuration came from: `boot default` (9600 8E1), `USB line coding in ADAPTER` or `@CFG`.
+In ADAPTER the bus configuration follows the line coding the host opened the port with, and it **persists when the switch moves to SNIFF or LOOPBACK**: a monitor started after an ADAPTER session at 115200 8N1 decodes a 9600 8E1 bus as garbage (all-zero bytes with framing errors; seen on 2026-10-26, docs/hw_test.md 7.6). Give `--bus-baud/--bus-parity/--bus-stop` whenever you know the bus settings.
+
 #### Reconnect Resilience & Buffering
 - **Survives Disconnects:** If the board is reset, reflashed, or unplugged/replugged, `rtutap sniff` catches the disconnection, logs `[DISCONNECTED]`, preserves open CSV/JSONL exporters, polls every 0.5 s (matching the port name or `CAFE:4001`), reopens upon re-enumeration, re-applies `--bus-baud` `@CFG`, logs `[RECONNECTED]`, and resumes sniffing seamlessly.
 - **Export Gap Markers:** A gap marker (`--- DISCONNECTED ---` / `{"event": "gap"}`) is recorded in CSV and JSONL files so data drop intervals are explicit.
@@ -109,7 +113,7 @@ rtutap sniff --port COM21 --format events --baud 115200
 | `FC` | Function Code (hex, e.g. `0x03`) |
 | `SUMMARY` | Decoded PDU description (e.g. `ReadHoldingRegs(addr=0, count=2)`) |
 | `CRC` | Frame CRC-16 status (`OK` or `BAD`) |
-| `RSP (ms)` | Measured response time: `response_SOF - request_EOF` |
+| `RSP (ms)` | Measured response time: `response_SOF - request_EOF` (from the END of the request: a slave that answers 20 ms after the START of a 9.2 ms request shows 10.8 ms) |
 | `WARNINGS` | Bus anomalies (`gap violation`, `line_low_long`, `overflow`, `parity error`) |
 
 ---

@@ -116,3 +116,11 @@ def test_synthetic_frame_variants():
     assert p8.kind == "unknown"
     assert p8.raw == line8
 
+
+
+def test_bus_config_banner_line():
+    """Phase 7c: the firmware announces the effective bus configuration when the port opens (a stale one from an earlier ADAPTER session must be visible)."""
+    p = TextDecoder().parse_line("BUS CONFIG 115200 8N1 (source: USB line coding in ADAPTER; change with @CFG <baud> <N|E|O> <1|2>)")
+    assert p.kind == "banner" and p.raw.startswith("BUS CONFIG 115200 8N1")
+    p = TextDecoder().parse_line("== mode SNIFF (key: ?) bus 9600 8E1 ==")
+    assert p.kind == "banner"

@@ -284,6 +284,7 @@ class TextDecoder:
             or s.startswith("VERSION=")
             or s.startswith("CLK_HZ=")
             or s.startswith("BAUDTEST")
+            or s.startswith("BUS CONFIG")
         ):
             return ParsedLine(kind="banner", raw=s, data={"info": s})
 

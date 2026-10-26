@@ -205,6 +205,8 @@ def cmd_sniff(args: argparse.Namespace) -> int:
                     elif parsed.kind == "warn":
                         ts_str = f"[{parsed.timestamp_s:12.6f}] " if parsed.timestamp_s is not None else ""
                         print(f"{ts_str}WARN: {parsed.data.get('message', parsed.raw)}")
+                    elif parsed.kind == "banner" and (parsed.raw.startswith("BUS CONFIG") or parsed.raw.startswith("== mode")):
+                        print(f"[device] {parsed.raw}")      # the effective bus configuration: a stale one from an earlier ADAPTER session is visible at once
                     elif parsed.kind == "tx_done":
                         ts_str = f"[{parsed.timestamp_s:12.6f}] " if parsed.timestamp_s is not None else ""
                         flags = ",".join(parsed.data.get("flags", [])) or "none"

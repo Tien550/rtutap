@@ -48,6 +48,7 @@ enum { MODE_SNIFF = 0, MODE_ADAPTER = 1, MODE_LOOPBACK = 2, MODE_NONE = 9 };
 static int cur_mode = MODE_NONE;
 static rt_buscfg_t bus_cfg = RT_BUSCFG_DEFAULT;     // the bus configuration: 9600 8E1 at boot; ADAPTER follows the host's line coding, SNIFF / LOOPBACK the `@CFG` command (USB link)
 static int lc_rejected;                             // ADAPTER (USB link): the host asked for a line coding the bus cannot do -> no transmission, LED blinks
+static const char *bus_src = "boot default";           // where the current bus configuration came from (shown in the banner so a stale one is obvious)
 
 // ---- diagnostics ----------------------------------------------------------------------------------------------------------------------------------
 // Counters of the ADAPTER (the mode prints nothing on the data port): totals over all mode changes, readable (a) with the key '?' (UART0 log, or the data port in the text modes) and
@@ -315,6 +316,16 @@ static void print_banner(void) {
   note_u("VERSION=", ver, ver == 0x00010001u ? " OK" : " MISMATCH");
   note_u("CLK_HZ=", clk, clk == CORE_CLK_HZ ? " OK" : " MISMATCH");
   note_u("switch (PIN_22:PIN_21)=", RT_ST_SW_DB(sr), " (11 SNIFF, 01 ADAPTER, 10 LOOPBACK, 00 = SNIFF for now)");
+  {
+    char t[120]; unsigned n = 0;
+    const char *a = "BUS CONFIG "; while (*a) t[n++] = *a++;
+    n = put_bus(t, n, &bus_cfg);
+    a = " (source: "; while (*a) t[n++] = *a++;
+    for (a = bus_src; *a; ) t[n++] = *a++;
+    a = "; change with @CFG <baud> <N|E|O> <1|2>)"; while (*a) t[n++] = *a++;
+    t[n] = 0;
+    con_line(t);
+  }
 #if RT_LINK_USB
   note_s("USB serial=", rt_usb_serial);
   {
@@ -335,7 +346,7 @@ static void enter_mode(int mode) {
   lc_rejected = 0;
   if (mode == MODE_ADAPTER && lc_host_valid) {              // the host's last SET_LINE_CODING (sent when it opened the port, maybe in another mode) is the ADAPTER's bus configuration
     rt_buscfg_t c;
-    if (rt_lc_to_bus(lc_host_rate, lc_host_stop, lc_host_par, lc_host_bits, &c)) bus_cfg = c; else lc_rejected = 1;
+    if (rt_lc_to_bus(lc_host_rate, lc_host_stop, lc_host_par, lc_host_bits, &c)) { bus_cfg = c; bus_src = "USB line coding in ADAPTER"; } else lc_rejected = 1;
   }
   rt_uf_reset(&uf);                                         // queued PC frames of the old mode / configuration are dropped (counted in uf.discarded_*)
   rt_cmd_init(&cmdp);
@@ -431,7 +442,7 @@ static void usb_line_coding_changed(void) {
   int was_rejected = lc_rejected, restart = 0;
   if (rt_lc_to_bus(lc_host_rate, lc_host_stop, lc_host_par, lc_host_bits, &c)) {
     lc_rejected = 0;
-    if (!rt_buscfg_equal(&c, &bus_cfg)) { bus_cfg = c; restart = 1; }
+    if (!rt_buscfg_equal(&c, &bus_cfg)) { bus_cfg = c; bus_src = "USB line coding in ADAPTER"; restart = 1; }
   } else {
     lc_rejected = 1;
   }
@@ -840,6 +851,7 @@ int main(void) {
         char t[100]; unsigned n = 0;
         const char *a = "CFG OK "; while (*a) t[n++] = *a++;
         bus_cfg = cfg_req;
+        bus_src = "@CFG";
         rt_diag.cfg_changes++;
         enter_mode(cur_mode);
         n = put_bus(t, n, &bus_cfg); t[n] = 0;
