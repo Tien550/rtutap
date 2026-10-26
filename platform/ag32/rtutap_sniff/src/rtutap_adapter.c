@@ -21,6 +21,7 @@ uint32_t rt_ad_t35_us(uint32_t baud, unsigned char_bits) {
 }
 
 void rt_ad_pc_byte(rt_adapter_t *a, uint8_t b, uint32_t now_us) {
+  a->bytes_in++;
   if (a->cur_n < RT_AD_MAX_FRAME) a->cur[a->cur_n++] = b;
   else a->bytes_dropped++;
   a->last_us = now_us;
@@ -31,6 +32,7 @@ void rt_ad_poll(rt_adapter_t *a, uint32_t now_us) {
   // The unsigned subtraction used to turn it into a huge value, every byte then ended its own frame (bench bug of 2026-10-26, docs/phase7b_plan.md).
   int32_t elapsed = (int32_t)(now_us - a->last_us);
   if (a->cur_n && elapsed >= 0 && (uint32_t)elapsed >= a->t35_us) {
+    a->frames_in++;
     if (!a->pend_n) {
       for (unsigned i = 0; i < a->cur_n; i++) a->pend[i] = a->cur[i];
       a->pend_n = a->cur_n;
@@ -50,6 +52,12 @@ void rt_ad_event(rt_adapter_t *a, uint32_t lo, uint32_t hi) {
   unsigned type = hi >> 28, flags = (hi >> 20) & 0xFFu, aux = (hi >> 8) & 0xFFFu;
   (void)lo;
   a->events++;
+  if (type == 6u) {                                            // TX_DONE: count it, any flag is an error of the transmission
+    a->tx_done++;
+    a->last_tx_done_flags = flags & 0xFu;
+    if (flags & 0xFu) a->tx_done_bad++;
+    return;
+  }
   if (type != 2u) return;                                      // only BYTE events carry data
   if ((flags & 0x10u) && !a->forward_own) { a->own_skipped++; return; }
   a->ops.to_pc(a->ctx, (uint8_t)aux);

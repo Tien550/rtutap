@@ -29,6 +29,8 @@ typedef struct {
   unsigned pend_n;
   // statistics
   uint32_t frames_tx, frames_dropped, bytes_dropped, bytes_to_pc, own_skipped, events;
+  uint32_t frames_in, bytes_in;           // PC frames closed by the silence / bytes received from the PC (frames_in = frames_tx + frames_dropped + one still queued)
+  uint32_t tx_done, tx_done_bad, last_tx_done_flags;   // TX_DONE events seen / with any flag set (collision, echo_missing, aborted, backed_off)
 } rt_adapter_t;
 
 void rt_ad_init(rt_adapter_t *a, const rt_ad_ops_t *ops, void *ctx, uint32_t t35_us, int forward_own);

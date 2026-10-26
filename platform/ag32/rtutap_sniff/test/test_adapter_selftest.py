@@ -65,6 +65,10 @@ def adapter():
     base = (1 << 32) - 3000
     out = A(['cfg 4010 0', f'b 55 {base}', f'p {base + 2000}', f'p {(base + 4010) & 0xFFFFFFFF}'])
     assert [l for l in out if l.startswith('TX')] == ['TX 1 55'], out
+    # counters: frames_in = frames_tx + frames_dropped + the frame still queued; bytes_in counts every byte; TX_DONE events are counted, flags make them bad
+    out = A(['cfg 4010 0', 'b 01 0', 'p 5000', 'b 02 10000', 'p 15000', 'b 03 20000', 'p 25000', 'e %016x' % ev(6, 0, 1, 1), 'e %016x' % ev(6, 0x05, 1, 2)])
+    s = stats(out)
+    assert (s['frames_in'], s['bytes_in'], s['frames_tx'], s['dropped_frames'], s['pend'], s['tx_done'], s['tx_done_bad']) == ('3', '3', '1', '1', '1', '2', '1'), s
     # reset drops what is in flight
     out = A(['cfg 4010 0', 'b 01 0', 'b 02 1146', 'reset', 'p 9000'])
     assert not [l for l in out if l.startswith('TX')] and stats(out)['cur'] == '0', out

@@ -17,7 +17,7 @@ BAD = "01 03 02 12 34 DE AD"
 
 
 def main(path, sniff, jumper):
-    lines = [l.rstrip("\r\n") for l in open(path, encoding="utf-8", errors="replace")]
+    lines = [l.rstrip("\r\n") for l in open(path, encoding="utf-8-sig", errors="replace")]
     starts = [i for i, l in enumerate(lines) if l.startswith("RTUtap AG32 firmware (Phase 7b)")]
     if not starts:
         print("FAIL: no Phase 7b firmware banner in the log")

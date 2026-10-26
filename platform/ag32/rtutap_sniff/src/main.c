@@ -114,7 +114,7 @@ static void uart0_set_baud(uint32_t baud) { uart0_set_format(baud, LCR_8N1); }
 
 // ---- LEDs -----------------------------------------------------------------------------------------------------------------------------------------
 static uint8_t led_shadow = 0xFF;
-static uint32_t led_frame_until;
+static uint32_t led_frame_until, drop_led_until;
 static int led_frame_on;
 
 static void led_write(uint8_t lit) {
@@ -126,7 +126,7 @@ static void led_update(void) {
   uint8_t lit = 0;
   if (led_frame_on && (int32_t)(UTIL_GetUSec() - led_frame_until) >= 0) led_frame_on = 0;
   if (cur_mode == MODE_SNIFF) lit |= 1u << LED_BIT_SNIFF;
-  else if (cur_mode == MODE_ADAPTER) lit |= 1u << LED_BIT_ADAPTER;
+  else if (cur_mode == MODE_ADAPTER) { if ((int32_t)(UTIL_GetUSec() - drop_led_until) >= 0) lit |= 1u << LED_BIT_ADAPTER; }   // dark for 300 ms after a dropped PC frame / byte
   else if (cur_mode == MODE_LOOPBACK) lit |= 1u << LED_BIT_LOOPBACK;
   if (led_frame_on) lit |= 1u << LED_BIT_FRAME;
   led_write(lit);
@@ -139,6 +139,36 @@ static rt_selftest_t st;
 static int st_active;
 static uint32_t prev_status, tx_done_seen;
 static int pending_key;
+
+// Diagnostic counters of the ADAPTER (the mode prints nothing): totals over all mode changes, readable (a) with the key '?' after switching to SNIFF / LOOPBACK and (b) from the running
+// board through the debugger without touching the switches (scripts/read_diag.ps1 reads `rt_diag`).
+typedef struct {
+  uint32_t magic;                                          // 0x44494147 'DIAG'
+  uint32_t pc_bytes, pc_frames, frames_tx, frames_dropped, bytes_dropped, tx_done, tx_done_bad, last_tx_done_flags, bytes_to_pc;
+  uint32_t uart_pe, uart_fe, uart_be, uart_oe;             // UART0 receive errors (flags of the DR word), whole run
+  uint32_t st_tx_overflow, st_tx_wr_rejected, st_tx_mode_rejected, st_ev_overflow;   // STATUS flags seen in ADAPTER
+  uint32_t mode_changes, loops;
+} rt_diag_t;
+volatile rt_diag_t rt_diag = { 0x44494147u };
+static rt_diag_t diag_base;                                // totals of the earlier ADAPTER runs (rt_ad_init clears the live counters)
+
+static void diag_sync(void) {
+  rt_diag.pc_bytes = diag_base.pc_bytes + ad.bytes_in;
+  rt_diag.pc_frames = diag_base.pc_frames + ad.frames_in;
+  rt_diag.frames_tx = diag_base.frames_tx + ad.frames_tx;
+  rt_diag.frames_dropped = diag_base.frames_dropped + ad.frames_dropped;
+  rt_diag.bytes_dropped = diag_base.bytes_dropped + ad.bytes_dropped;
+  rt_diag.tx_done = diag_base.tx_done + ad.tx_done;
+  rt_diag.tx_done_bad = diag_base.tx_done_bad + ad.tx_done_bad;
+  if (ad.tx_done) rt_diag.last_tx_done_flags = ad.last_tx_done_flags;
+  rt_diag.bytes_to_pc = diag_base.bytes_to_pc + ad.bytes_to_pc;
+}
+static void diag_rebase(void) {                            // before rt_ad_init
+  diag_sync();
+  diag_base.pc_bytes = rt_diag.pc_bytes; diag_base.pc_frames = rt_diag.pc_frames; diag_base.frames_tx = rt_diag.frames_tx;
+  diag_base.frames_dropped = rt_diag.frames_dropped; diag_base.bytes_dropped = rt_diag.bytes_dropped; diag_base.tx_done = rt_diag.tx_done;
+  diag_base.tx_done_bad = rt_diag.tx_done_bad; diag_base.bytes_to_pc = rt_diag.bytes_to_pc;
+}
 
 static uint32_t baud_inc_for(uint32_t baud) {
   return (uint32_t)((((uint64_t)16u * baud << 32) + CORE_CLK_HZ / 2u) / CORE_CLK_HZ);
@@ -184,6 +214,8 @@ static void enter_mode(int mode) {
   // CTRL.mode only counts at switch position 00 (applied mode = SNIFF there until Phase 6); at every other position it is ignored: write the applied mode
   WR_REG(RT_CTRL, RT_CTRL_RUN | RT_CTRL_MODE(mode) | (RT_ECHO_CHECK ? 0u : RT_CTRL_ECHO_OFF));
   rt_fmt_reset_stream(&fmt);
+  diag_rebase();
+  rt_diag.mode_changes++;
   rt_ad_init(&ad, &ops, 0, rt_ad_t35_us(BUS_BAUD, BUS_CHAR_BITS), RT_FORWARD_OWN);
   st_active = 0;
   pending_key = 0;
@@ -202,8 +234,11 @@ static void enter_mode(int mode) {
 // status edges: line_low_long (live), sticky / TX error flags
 static void check_status(uint32_t st_reg) {
   uint32_t ch = st_reg ^ prev_status;
-  if (cur_mode == MODE_ADAPTER) {                           // silent: only keep the sticky overflow from latching forever
-    if (st_reg & RT_ST_EV_OVERFLOW) WR_REG(RT_STATUS, RT_ST_EV_OVERFLOW);
+  if (cur_mode == MODE_ADAPTER) {                           // silent: count the flags (rt_diag) and keep the sticky overflow from latching forever
+    if (st_reg & RT_ST_EV_OVERFLOW) { rt_diag.st_ev_overflow++; WR_REG(RT_STATUS, RT_ST_EV_OVERFLOW); }
+    if (ch & st_reg & RT_ST_TX_OVERFLOW) rt_diag.st_tx_overflow++;
+    if (ch & st_reg & RT_ST_TX_WR_REJ)   rt_diag.st_tx_wr_rejected++;
+    if (ch & st_reg & RT_ST_TX_MODE_REJ) rt_diag.st_tx_mode_rejected++;
     prev_status = st_reg & ~RT_ST_EV_OVERFLOW;
     return;
   }
@@ -232,6 +267,10 @@ static void drain(void) {
 static void service_uart_rx(void) {
   while (!UART_IsRxFifoEmpty(UART0)) {
     uint32_t d = UART0->DR;
+    if (d & UART_DR_PE) rt_diag.uart_pe++;
+    if (d & UART_DR_FE) rt_diag.uart_fe++;
+    if (d & UART_DR_BE) rt_diag.uart_be++;
+    if (d & UART_DR_OE) rt_diag.uart_oe++;
     if (cur_mode == MODE_ADAPTER) { rt_ad_pc_byte(&ad, (uint8_t)d, UTIL_GetUSec()); led_pulse(); }
     else pending_key = (int)(d & 0xFFu);
   }
@@ -260,6 +299,24 @@ static void print_status(void) {
   note_u("STATUS overflow_events=", fmt.overflow_events, "");
   note_u("STATUS stream_errors=", fmt.stream_errors, "");
   note_u("STATUS console_dropped_lines=", con_dropped_lines, "");
+  diag_sync();
+  note_u("ADAPTER pc_bytes=", rt_diag.pc_bytes, "");
+  note_u("ADAPTER pc_frames=", rt_diag.pc_frames, " (closed by silence)");
+  note_u("ADAPTER frames_tx=", rt_diag.frames_tx, "");
+  note_u("ADAPTER frames_dropped=", rt_diag.frames_dropped, "  <- PC frames lost in the one-frame queue");
+  note_u("ADAPTER bytes_dropped=", rt_diag.bytes_dropped, "  <- bytes beyond 256 in a frame");
+  note_u("ADAPTER tx_done=", rt_diag.tx_done, "");
+  note_u("ADAPTER tx_done_bad=", rt_diag.tx_done_bad, "  <- TX_DONE with a flag (collision, echo_missing, aborted, backed_off)");
+  note_u("ADAPTER bytes_to_pc=", rt_diag.bytes_to_pc, "");
+  note_u("UART0 parity errors=", rt_diag.uart_pe, "");
+  note_u("UART0 framing errors=", rt_diag.uart_fe, "");
+  note_u("UART0 break errors=", rt_diag.uart_be, "");
+  note_u("UART0 overrun errors=", rt_diag.uart_oe, "");
+  note_u("ADAPTER tx_overflow=", rt_diag.st_tx_overflow, "");
+  note_u("ADAPTER tx_wr_rejected=", rt_diag.st_tx_wr_rejected, "");
+  note_u("ADAPTER tx_mode_rejected=", rt_diag.st_tx_mode_rejected, "");
+  note_u("ADAPTER ev_overflow=", rt_diag.st_ev_overflow, "");
+  note_u("mode changes=", rt_diag.mode_changes, "");
 }
 
 // ---- LOOPBACK self-test (key 'T' or SW2) ----------------------------------------------------------------------------------------------------------
@@ -453,7 +510,13 @@ int main(void) {
     drain();
     service_uart_rx();
     uint32_t now = UTIL_GetUSec();                           // AFTER the bytes were stamped (rt_ad_poll also tolerates an older value)
-    if (cur_mode == MODE_ADAPTER) rt_ad_poll(&ad, now);
+    if (cur_mode == MODE_ADAPTER) {
+      uint32_t dropped = ad.frames_dropped + ad.bytes_dropped;
+      rt_ad_poll(&ad, now);
+      if (ad.frames_dropped + ad.bytes_dropped != dropped) drop_led_until = now + 300000u;
+      diag_sync();
+    }
+    rt_diag.loops++;
     con_service();
     led_update();
 
