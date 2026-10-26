@@ -202,3 +202,18 @@ Source: `S/flash.c:215-221`, `FLASH_FlexRead` `S/flash.c:190-202`, `FLASH_Start`
 5. Docs (`docs/host_tool.md`, `docs/host_protocol.md`): the one-ADU-one-`write()` contract and the 3 ms idle rule (this plan, "Results — step A"), the reconnect behaviour, `@CFG`, the unsupported-line-coding policy of the plan §3.
 6. No change to the decoders, COBS, pairing or exporters. Tests: `host/.venv/Scripts/python.exe -m pytest` stays green (41 now); new tests for items 1-4.
 
+
+## Implementation — steps B and C (2026-10-26)
+
+Modules, rules, tests and the 66-mutant table: [usb_link.md](usb_link.md). What changed in the repository: `rtutap_usb.c/.h` (pure logic), `rtutap_usb_link.c/.h`, `usb_descriptors.c`, `tusb_config.h`, `rt_ad_offer()` in `rtutap_adapter.c`, the integration in `main.c`, `USB0 device` in `rtutap_sniff.ve`,
+`framework = agrv_sdk, agrv_tinyusb` and the extra env `debug_uart0` (`-DRT_LINK_USB=0`) in `platformio.ini`; `scripts/usb_bench.py` for the bench. **No RTL and no wrapper file changed.**
+
+- **Gates.** `make lint` (all `prove-de` proofs PROVEN and not vacuous), `make test` (93 passed + 41 host tests), PC tests of the firmware modules, mutation check of `rtutap_usb.c` 66/66 caught. Native synthesis of the complete design with the USB macro, 3 seeds: **1449 LUT4 / 988 FF / 3 M9K, Fmax 107.7 / 106.7 / 114.0 MHz** -> gates met
+  (details and the run-to-run spread in [synth_native.md](synth_native.md)). Firmware: 66.1 kB flash (25.2 % of 256 kB, below the FPGA image at 0x80027000 = 156 kB), 27.6 kB RAM (21 %).
+- **Bug found by the mutation check:** `@CFG` accumulated the baud rate in 32 bits (`@CFG 4294976896 E 1` was accepted as 9600); fixed, tested.
+- **D4 outcome (flash unique ID).** Step 1 (read with the flash locked): the four words read **0x00000000** (CR = 0x80 = LOCK set, SR = 0x20), so the unlock is needed. As approved, the narrow exception was written into CLAUDE.md BEFORE the firmware that unlocks was flashed:
+  `FLASH_Unlock(); FLASH_GetUniqueID(); FLASH_Lock();` exactly once at boot, guarded, interrupts off, nothing else. Result on the board: **UID = 31355041 16343838 51A4CD00 7883024C** (serial string `313550411634383851A4CD007883024C`), CR after the lock = 0x80 (locked again), the CPU keeps running from flash, the string
+  is stable across resets. (The first 4 bytes `31 35 50 41` = "15PA" resemble the DAP-Link's own serial prefix `3235504...`: same flash vendor / lot, the rest differs.) The COM port number follows the serial: COM19 (trial, fixed serial) -> COM20 (fallback serial) -> COM21 (this serial).
+- **First bench results (LOOPBACK, USB1 cable plugged in next to the DAP-Link):** the device enumerates (`VID_CAFE&PID_4001`, `usbser`, COM21), the banner arrives when the port is opened (DTR), `T` over the CDC gives `SELFTEST PASS cycles=10 req=10 resp=10 bad=2 other=0 tx_done=22 rsp_ms=20.299..20.345`,
+  `@CFG 19200 E 1` is accepted and the self-test is then refused (`SELFTEST SKIPPED`), `@CFG 9600 E 1` restores it and the self-test passes again (`scripts/usb_bench.py loopback-check`).
+- **Not done yet (needs the jumpers / analyzer of the owner):** SNIFF over USB, ADAPTER with QModMaster and the analyzer, byte-by-byte writer on the bus, line-coding walk, soak / stress, USB-C-cable-only run, unplug / replug, reset while the host holds the port. Checklist: `docs/hw_test.md` section 7.

@@ -37,6 +37,9 @@ void rt_ad_init(rt_adapter_t *a, const rt_ad_ops_t *ops, void *ctx, uint32_t t35
 void rt_ad_reset(rt_adapter_t *a);                              // drop everything in flight (mode change); keeps the statistics
 void rt_ad_pc_byte(rt_adapter_t *a, uint8_t b, uint32_t now_us);   // a byte received from the PC on UART0
 void rt_ad_poll(rt_adapter_t *a, uint32_t now_us);              // frame end by silence, hand over to the transmitter
+// USB link (docs/phase7c_usb_plan.md): a complete frame from the USB framer (rtutap_usb.h) goes straight to the hand-over slot; 0 = the slot is still occupied (the caller keeps the frame queued, nothing is lost).
+// The transmitter itself still starts it from rt_ad_poll() once tx_idle().
+int rt_ad_offer(rt_adapter_t *a, const uint8_t *d, unsigned n);
 void rt_ad_event(rt_adapter_t *a, uint32_t lo, uint32_t hi);    // one 64-bit event word of the core
 uint32_t rt_ad_t35_us(uint32_t baud, unsigned char_bits);
 // DE lead for DE_TIMING in tick16 (1/16 bit) units: the driver needs tPZL/tPZH (MAX3485: 90 ns max, 120 ns for clones) before the start bit; rule = max(1, ceil(150 ns / tick16)), docs/ag32/OPEN_QUESTIONS.md B8

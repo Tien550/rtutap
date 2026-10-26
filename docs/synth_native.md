@@ -137,3 +137,10 @@ Generic Yosys (`make synth`): `rtutap_core` 1294 LUT4 / 895 FF / 2 memories, `ev
 `platform/ag32/rtutap_sniff/run_synth.ps1 -Seeds 666,1,2` (build only): platform wrapper + bridge + `rtutap_core` incl. `mode_ctrl`, LED register: **1449 LUT4 (68.6 % of 2112), 988 registers, 3 of 4 M9K, Fmax post-route 107.3 / 111.1 / 115.7 MHz** -> both Phase 7 gates met (<= 1478 LUT4, min >= 105 MHz).
 Two earlier versions of `mode_ctrl` failed the gates (1482 LUT4 with a 77 MHz seed and a failed route; then 1478 LUT4 with 102.5 MHz): the table and the reasons are in [phase7b_plan.md](phase7b_plan.md) (Results). Lesson: a 21-bit counter + comparator
 costs ~45 LUT4 in this flow; an LFSR prescaler with a 7-bit stable counter ~25; a combinational path from the switch synchronizers into the `tx_path` state machine cost 5 MHz on the worst seed and is registered.
+
+## Phase 7c: the same design with `USB0 device` added (AGRV2KL48, 2026-10-26)
+
+`rtutap_sniff.ve` gained `USB0 device` (the USB1 connector; the generator adds the 60 MHz PLL output 1 and the hard `usb0_xcvr_clk` macro). No RTL and no wrapper file changed (`git diff -- rtl platform/ag32/rtutap_sniff/logic/*.v` empty), so `make prove-de` applies unchanged and was re-run with `make lint` (all proofs PROVEN, not vacuous).
+`run_synth.ps1 -Seeds 666,1,2`: **1449 LUT4 (68.6 %), 988 registers, 3 of 4 M9K -- identical to Phase 7b; Fmax post-route 107.7 (seed 666) / 106.7 (seed 1) / 114.0 (seed 2) MHz** -> both gates met again (min 106.7 >= 105, all >= 100). The 60 MHz clock only feeds the hard macro; no cross-domain path of ours.
+Run-to-run spread of the same seed: seed 666 gave 109.3 MHz in an earlier invocation of the same build (the flow is not bit-reproducible between runs), so these numbers carry about +-2 MHz. An accidental fourth seed (66612, from a mis-typed `-Seeds 666,1,2` that PowerShell read as 66612 when started through `Start-Process -ArgumentList`) gave 97.4 MHz with -0.26 ns slack at 100 MHz:
+the gate is defined on the three seeds above, but the design has little timing margin; start the script with `powershell -Command "& .\run_synth.ps1 -Seeds 666,1,2"`.

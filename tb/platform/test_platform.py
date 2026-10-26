@@ -57,6 +57,23 @@ def test_firmware_logic():
     mod["selftest"]()
 
 
+def _usb_module():
+    import runpy
+    return runpy.run_path(str(TB_DIR.parents[1] / "platform/ag32/rtutap_sniff/test/test_usb.py"), run_name="test_usb")
+
+
+def test_firmware_usb():
+    """The firmware's USB-link logic (rtutap_usb.c: ADAPTER frame boundaries, line coding, @CFG, key parser, serial, flash-UID guard, baud divisor), gcc + ASan/UBSan."""
+    mod = _usb_module()
+    mod["usb_logic"](mod["build"]())
+
+
+@pytest.mark.mutation
+def test_firmware_usb_mutants():
+    """Every mutant of rtutap_usb.c must make test_usb.py fail (the table is MUTANTS there, listed in docs/phase7c_usb_plan.md)."""
+    _usb_module()["mutants"]()
+
+
 def _m(name, old, new):
     return (name, WRAPPER, (old, new))
 

@@ -11,7 +11,7 @@ $etc = Join-Path $pioDir 'platforms\AgRV\etc'
 $line = & $nm $elf | Where-Object { $_ -match ' rt_diag$' } | Select-Object -First 1
 if (-not $line) { 'rt_diag not found in the ELF'; exit 2 }
 $addr = '0x' + ($line -split ' ')[0]
-$names = 'magic','pc_bytes','pc_frames','frames_tx','frames_dropped','bytes_dropped','tx_done','tx_done_bad','last_tx_done_flags','bytes_to_pc','uart_pe','uart_fe','uart_be','uart_oe','st_tx_overflow','st_tx_wr_rejected','st_tx_mode_rejected','st_ev_overflow','mode_changes','loops'
+$names = 'magic','pc_bytes','pc_frames','frames_tx','frames_dropped','bytes_dropped','tx_done','tx_done_bad','last_tx_done_flags','bytes_to_pc','uart_pe','uart_fe','uart_be','uart_oe','st_tx_overflow','st_tx_wr_rejected','st_tx_mode_rejected','st_ev_overflow','mode_changes','loops','lc_changes','lc_rejected_events','usb_refused_bytes','uf_frames','uf_stalls','uf_discarded_frames','usb_mounts','usb_umounts','usb_opens','console_dropped','cfg_changes','log_dropped'
 $a = @('-s',$etc,'-s',"$oo\share\openocd\scripts",'-c','variable ADAPTER cmsis-dap','-c','variable ADAPTER_SPEED 4000','-c','variable AGRV_PROGRESS 0','-f','agrv2k.cfg',
        '-c','halt','-c',"mdw $addr $($names.Count)",'-c','resume','-c','shutdown')
 $out = & "$oo\bin\openocd.exe" @a 2>&1 | ForEach-Object { "$_" }

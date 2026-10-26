@@ -4,6 +4,7 @@
 //   p <now_us>                      poll
 //   e <hex64 event word>            a bus event
 //   idle <0|1>                      transmitter idle flag
+//   o <hex bytes...>                   offer a complete frame (USB link) -> "OFFER 0|1"
 //   reset
 // Output: "TX <n> <hex bytes>" when the adapter hands a frame to the transmitter, "PC <hex byte>" per byte to the PC, "STATS ..." at the end.
 #include <stdio.h>
@@ -29,7 +30,7 @@ static void to_pc(void *ctx, uint8_t b) { (void)ctx; printf("PC %02x\n", b); }
 int main(void) {
   rt_adapter_t a;
   rt_ad_ops_t ops = { tx_frame, tx_idle, to_pc };
-  char line[256];
+  char line[2048];
   rt_ad_init(&a, &ops, 0, 4010, 0);
   while (fgets(line, sizeof line, stdin)) {
     char cmd[16]; unsigned long long w; unsigned x, t;
@@ -41,6 +42,13 @@ int main(void) {
     else if (!strcmp(cmd, "txmodel")) { model = 1; sscanf(line, "%*s %u %u", &char_us, &extra_us); busy_until = 0; }
     else if (!strcmp(cmd, "e")) { w = strtoull(line + 2, 0, 16); rt_ad_event(&a, (uint32_t)w, (uint32_t)(w >> 32)); }
     else if (!strcmp(cmd, "idle")) { sscanf(line, "%*s %u", &x); idle_flag = (int)x; }
+    else if (!strcmp(cmd, "o")) {
+      uint8_t buf[300];
+      unsigned n = 0;
+      char *end = line + 1;
+      for (;;) { while (*end == ' ') end++; if (*end == '\n' || *end == 0) break; buf[n++] = (uint8_t)strtoul(end, &end, 16); }
+      printf("OFFER %d\n", rt_ad_offer(&a, buf, n));
+    }
     else if (!strcmp(cmd, "reset")) rt_ad_reset(&a);
     else if (!strcmp(cmd, "lead")) { unsigned baud; sscanf(line, "%*s %u", &baud); printf("LEAD %u %u\n", baud, rt_de_lead_ticks(baud)); }
     else if (!strcmp(cmd, "t35")) { unsigned baud, bits; sscanf(line, "%*s %u %u", &baud, &bits); printf("T35 %u\n", rt_ad_t35_us(baud, bits)); }

@@ -21,3 +21,7 @@ led3 PIN_28:OUTPUT
 mode0 PIN_21:INPUT
 mode1 PIN_22:INPUT
 sw2   PIN_29:INPUT
+
+# USB1 connector = USB0 device controller (Phase 7c, docs/phase7c_usb_plan.md): TinyUSB CDC = the RTUtap data port. The 60 MHz PHY clock is the PLL output 1 the generator adds
+# (VCO 600 MHz, /10); DM / DP of the LQFP-48 chip are PIN_32 / PIN_33, fixed-function pads, deliberately NOT assigned to anything else here.
+USB0 device

@@ -83,6 +83,13 @@ def adapter():
     assert s['to_pc'] == '3' and s['own_skipped'] == '1' and s['events'] == '9'
     out = A(['cfg 4010 1'] + [f'e {w:016x}' for w in evs])                         # debug build: the echo is forwarded as well
     assert [l for l in out if l.startswith('PC')] == ['PC 01', 'PC 03', 'PC ff', 'PC 55'], out
+    # USB link (Phase 7c): complete frames are offered by the USB framer; one waits in the hand-over slot, a second offer is refused (the caller keeps it queued: nothing is lost),
+    # the transmitter takes the frame at the next poll once it is idle; length 0 and > 256 are refused
+    out = A(['cfg 4010 0', 'o 01 02 03', 'o 04 05', 'p 100', 'idle 1', 'p 200', 'o 04 05', 'p 300', 'o', 'o ' + ' '.join(['aa'] * 257), 'o ' + ' '.join(['bb'] * 256), 'idle 1', 'p 400'])
+    assert [l for l in out if l.startswith('OFFER')] == ['OFFER 1', 'OFFER 0', 'OFFER 1', 'OFFER 0', 'OFFER 0', 'OFFER 1'], out
+    assert [l for l in out if l.startswith('TX')] == ['TX 3 01 02 03', 'TX 2 04 05', 'TX 256 ' + ' '.join(['bb'] * 256)], out
+    s = stats(out)
+    assert (s['frames_in'], s['bytes_in'], s['frames_tx'], s['dropped_frames'], s['pend']) == ('3', '261', '3', '0', '0'), s
     print('rtutap_adapter: all tests passed')
 
 

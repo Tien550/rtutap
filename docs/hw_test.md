@@ -107,3 +107,20 @@ Capture `docs/bench/2026-10-26_adapter_fixed.csv` (16 MS/s; Ch0 = PIN_17 TX, Ch1
 
 - [ ] Logic-analyzer power-up / flashing trigger check (PIN_18 rising edge must never fire, with the 5 k pull-down fitted).
 - [ ] MAX3485 enable / disable times (B8): datasheet looked up and compared (OPEN_QUESTIONS B8: 90 ns max enable, 1 tick16 = 6.5 us at 9600 / 0.54 us at 115200 is enough); bench verification (first bit of a frame undistorted at the highest baud rate in use) waits for the modules.
+
+## 7. Phase 7c: the USB1 data port (CDC), bench checklist (plan: phase7c_usb_plan.md section 7, modules: usb_link.md)
+
+Tools: `host/.venv/Scripts/python.exe scripts/usb_bench.py <command>` (finds the port by VID:PID CAFE:4001; `ports` lists it), `scripts/read_diag.ps1` (counters through the debugger), the logic analyzer on PIN_17 (TXD) / PIN_18 (DE) with `scripts/bench_analyze.py`,
+QModMaster on the CDC port (any line coding), UART0 / COM17 = the debug log (115200 8N1, `scripts/reset_run_uart.ps1` or any terminal). The port number follows the serial string (COM21 on the development PC).
+
+- [x] **Enumeration and LOOPBACK over USB** (jumper PIN_21): `usb_bench.py loopback-check` -> PASS (2026-10-26, `SELFTEST PASS ... rsp_ms=20.299..20.345`, `@CFG` round trip, self-test refused at 19200 and PASS again at 9600 8E1).
+- [ ] **SNIFF over USB** (switches open): `usb_bench.py sniff-check` (banner on open, `?`, junk ignored, `@CFG` answers); then `rtutap sniff --port COMn` of the host tool shows frames of a real bus.
+- [ ] **ADAPTER over USB, one request:** QModMaster (9600 8E1) on the CDC port, request `01 03 00 00 00 01 84 0A`: analyzer shows one DE pulse, 8 bytes at 1152 us spacing, lead / tail per the baud rule (as in phase7b_plan.md); bytes of the slave's answer reach QModMaster.
+- [ ] **Byte-by-byte writer** (`usb_bench.py adapter-send --bytewise`, 8 / 25 / 100 bytes): ONE DE pulse and one contiguous frame on the bus (the 3 ms idle rule), counters `pc_frames` +1.
+- [ ] **Line coding walk:** `usb_bench.py line-coding` (9600 8E1 -> 19200 8N2 -> 115200 8O1 -> 300 baud / 1.5 stop refused -> 115200 8N1 -> 9600 8E1): the analyzer decodes each supported frame with the right baud / parity / stop; the refused steps put nothing on the bus, the ADAPTER LED blinks at 5 Hz and UART0 logs "USB line coding not supported".
+- [ ] **Soak and stress** (`usb_bench.py adapter-soak --count 300 --period 250`, then `adapter-stress`): UART baseline was 300 / 300 / 300 with 0 dropped and a loss limit at about 17 ms; over USB expect `pc_frames == frames_tx == sent`, `frames_dropped = 0`, back-pressure (`uf_stalls`) only at periods below the bus frame time (about 9.3 ms), never a lost or merged frame.
+- [ ] **Frames of 25 / 64 / 100 / 256 bytes** (`adapter-soak --size N`): one frame each on the analyzer (64 and 128 have no ZLP: the idle rule closes them).
+- [ ] **USB-C cable only** (DAP-Link unplugged, USB1 only): power-up, SNIFF banner, LOOPBACK self-test, an ADAPTER frame with the analyzer. The firmware does not wait for UART0.
+- [ ] **Unplug / replug** USB1 while the board runs in each mode (and while a frame is going out): the board keeps running, the port comes back with the same number, `rt_diag.usb_umounts` / `usb_mounts` count it.
+- [ ] **Reset the board (NRST / flash cycle) while the host tool holds the port:** the port disappears and returns; `rtutap` reconnects (host task list 1).
+- [ ] **DE during USB events** (analyzer trigger on a PIN_18 rising edge): never fires on plug, unplug, enumeration, port open / close, line-coding change or reset (the 5 k pull-down stays fitted).

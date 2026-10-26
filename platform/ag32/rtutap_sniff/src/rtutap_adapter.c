@@ -71,3 +71,12 @@ void rt_ad_event(rt_adapter_t *a, uint32_t lo, uint32_t hi) {
   a->ops.to_pc(a->ctx, (uint8_t)aux);
   a->bytes_to_pc++;
 }
+
+int rt_ad_offer(rt_adapter_t *a, const uint8_t *d, unsigned n) {
+  if (a->pend_n || !n || n > RT_AD_MAX_FRAME) return 0;
+  for (unsigned i = 0; i < n; i++) a->pend[i] = d[i];
+  a->pend_n = n;
+  a->frames_in++;
+  a->bytes_in += n;
+  return 1;
+}
