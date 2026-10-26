@@ -36,6 +36,12 @@ class ThreadedTCPRequestHandler(socketserver.BaseRequestHandler):
         sim: DeviceSimulator = self.server.simulator  # type: ignore
         sim._register_client(self.request)
 
+        # Like the real firmware (which sends its banner 250 ms after the host opened the port), wait a moment before the first bytes: pyserial's Serial.open() ends by draining
+        # the input buffer, so a banner that arrives while open() is still finishing is thrown away (race found on a loaded CI runner, 2026-10-26: banner or the initial frame
+        # lines lost in about 3 % of the runs).
+        if sim.connect_delay_s > 0:
+            time.sleep(sim.connect_delay_s)
+
         # Send banner on connection
         if sim.banner_enabled:
             banner = sim.build_banner()
@@ -107,12 +113,14 @@ class DeviceSimulator:
         stopbits: int = 1,
         banner_enabled: bool = True,
         initial_lines: list[str] | None = None,
+        connect_delay_s: float = 0.25,
     ) -> None:
         self.baud = baud
         self.parity = parity.upper()
         self.stopbits = stopbits
         self.banner_enabled = banner_enabled
         self.initial_lines = initial_lines or []
+        self.connect_delay_s = connect_delay_s              # pause between accept and the banner / initial lines (see ThreadedTCPRequestHandler.handle)
 
         self.frames_seen = 0
         self.crc_errors = 0

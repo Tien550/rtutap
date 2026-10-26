@@ -9,19 +9,30 @@ from rtutap.sim import DeviceSimulator
 from rtutap.transport.serial import SerialTransport
 
 
+def read_line(transport, timeout=10.0):
+    """Next non-empty line. SerialTransport.readline() returns '' on a read timeout; on a slow shared CI runner a single read can time out before the simulator thread has answered
+    (flaky under CPU load, found 2026-10-26), so wait for the data with a generous deadline instead of reading once."""
+    t_end = time.perf_counter() + timeout
+    while time.perf_counter() < t_end:
+        line = transport.readline()
+        if line:
+            return line
+    return ""
+
+
 def test_device_simulator_protocol():
     with DeviceSimulator(baud=9600, parity="E", stopbits=1) as sim:
         transport = SerialTransport(port=sim.url, baudrate=115200, timeout=0.5)
         transport.open()
 
         # 1. Read initial banner
-        line1 = transport.readline()
+        line1 = read_line(transport)
         assert "== mode SNIFF" in line1
-        line2 = transport.readline()
+        line2 = read_line(transport)
         assert "BUS CONFIG: 9600 8E1" in line2
 
         # 2. Test @CFG with valid parameters
-        ok, reply = send_bus_cfg(transport, baud=19200, parity="N", stop=2, timeout=1.0)
+        ok, reply = send_bus_cfg(transport, baud=19200, parity="N", stop=2, timeout=10.0)
         assert ok is True
         assert "CFG OK" in reply
         assert "baud=19200" in reply
@@ -30,14 +41,14 @@ def test_device_simulator_protocol():
         assert sim.stopbits == 2
 
         # 3. Test @CFG with invalid parameters
-        ok, reply = send_bus_cfg(transport, baud=99999, parity="E", stop=1, timeout=1.0)
+        ok, reply = send_bus_cfg(transport, baud=99999, parity="E", stop=1, timeout=10.0)
         assert ok is False
         assert "CFG ERR" in reply
 
         # 4. Test '?' status query
         transport.write(b"?\n")
         transport.flush()
-        status_line = transport.readline()
+        status_line = read_line(transport)
         assert "STATUS mode=SNIFF" in status_line
 
         transport.close()
@@ -61,7 +72,7 @@ def test_end_to_end_send():
         assert sim.frames_seen >= 1
 
 
-def test_end_to_end_sniff(tmp_path: Path):
+def test_end_to_end_sniff(tmp_path: Path, capsys):
     """Test 'rtutap sniff' against simulated device emitting frame lines."""
     initial_traffic = [
         "[1.000000] len=8 CRC=OK  01 03 00 00 00 01 84 0A",
@@ -74,17 +85,22 @@ def test_end_to_end_sniff(tmp_path: Path):
     sim = DeviceSimulator(initial_lines=initial_traffic)
     sim.start()
 
-    def interrupt_after_delay():
+    seen = []
+
+    def interrupt_when_all_lines_were_printed():
+        # event-driven (a fixed delay after the connect was flaky on a loaded CPU): stop the CLI once its output shows the LAST simulated line (the line_low_long warning),
+        # with a 20 s safety limit so that a real failure still ends in the assertions below, not in a hang
         t_start = time.perf_counter()
-        while time.perf_counter() - t_start < 3.0:
-            time.sleep(0.1)
-            with sim._clients_lock:
-                if len(sim._clients) > 0 and (time.perf_counter() - t_start) > 0.4:
-                    break
+        while time.perf_counter() - t_start < 20.0:
+            time.sleep(0.05)
+            seen.append(capsys.readouterr().out)
+            if any("line_low_long" in chunk for chunk in seen):
+                break
+        time.sleep(0.2)
         import _thread
         _thread.interrupt_main()
 
-    th = threading.Thread(target=interrupt_after_delay, daemon=True)
+    th = threading.Thread(target=interrupt_when_all_lines_were_printed, daemon=True)
     th.start()
 
     try:
