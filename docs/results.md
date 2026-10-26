@@ -212,7 +212,7 @@ Every design module was subjected to intentional single-point RTL/C source damag
 | **RTL Verification** | WSL2 / cocotb + Verilator + Icarus | 204 tests (`make test-full`) + 16 mutation-test functions | **All Pass** | Clock/baud matrix, volume runs, error injection |
 | **Formal Safety** | WSL2 / Yosys SAT solver | 11 proven statements + 3 non-vacuity checks in 3 proof scripts (`make prove-de`: tx_path 3, core 7, mode 1) | **PROVEN** | DE pin force-low and mode state machine |
 | **Firmware USB** | Python 3 + gcc (ASan / UBSan) C harness | 6 test groups in `test_usb.py` (framer, line coding, `@CFG`, command parser, identity / flash-UID guard, baud divisor) | **All Pass** | `@CFG` parser, line coding, descriptor rules |
-| **Host Tool** | Windows & Linux / `pytest host/tests` | 48 unit tests | **All Pass** | CRC vectors, COBS, event words, pairing, CLI, reconnect |
+| **Host Tool** | Windows & Linux / `pytest host/tests` | 56 unit tests | **All Pass** | CRC vectors, COBS, event words, pairing, CLI, reconnect |
 | **ESP32 Simulator** | WSL2 / standalone C++ test runner | 12 unit tests (`test_modbus_core`) | **All Pass** | Modbus slave core, fault engine, traffic generator |
 
 ---
