@@ -64,3 +64,12 @@ The wall time is the longest job (`reduced tests`): `make test-ci` takes about 9
 - **Shard 2 (36 tests):** `auto_de`, `platform`, `crc16_modbus`, `event_fifo`, `mode_ctrl`, `regs`, `selftest`, `timestamp`, and the cells of `tx_path` (`test_prove_de`, `test_tx_path[12MHz-115200]`) and `frame_detector` (`test_frame_detector[12MHz-115200]`).
 - Checked locally: 40 + 36 = 76 = the subset, no test in both shards, the union is identical to the unsharded list; `RTUTAP_CI_SHARD=3` stops with an error. Without `RTUTAP_CI_SHARD`, `make test-ci` runs both shards (local use).
 - Expected wall time: the longer shard, about half of the 10 minutes of run #7 plus the setup, roughly 6 minutes (an estimate until the first run is seen).
+
+### Run #8 (`c722c1f`, the test shards), all green, total 9 min 08 s
+| Job | Time |
+|---|---|
+| RTL lint + SAT proofs | 1 min 07 s |
+| RTL reduced tests 1/2 | 7 min 01 s |
+| RTL reduced tests 2/2 | 9 min 03 s |
+| Host tool pytest | 11 s |
+The estimate of about 6 minutes was wrong: the shards are not balanced on the runner (shard 2 carries `platform`, whose Verilator builds and firmware tests cost more than the CPU-time measurement on the development PC suggested), and the gain over run #7 (10 min 29 s) is only 1.3 minutes. Decision (owner, 2026-10-26): CI is fast enough (all jobs green, 9 minutes against the 20-minute limit); no further tuning.
