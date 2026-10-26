@@ -190,7 +190,8 @@ def cmd_adapter_soak(a, quiet=False):
             s.write(f)
         sent += 1
         nxt += a.period / 1000.0 + (rnd.random() * a.jitter / 1000.0 if a.jitter else 0)
-        rx += len(s.read(4096))
+        if s.in_waiting:                                  # never block here: a read timeout would stretch the period
+            rx += len(s.read(s.in_waiting))
     time.sleep(0.3)
     rx += len(s.read(4096))
     s.close()

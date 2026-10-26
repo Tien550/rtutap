@@ -129,3 +129,18 @@ QModMaster on the CDC port (any line coding), UART0 / COM17 = the debug log (115
 Case on 2026-10-26: after the QModMaster session `read_diag.ps1` failed ("cannot read IDR", also at 1 MHz) and UART0 did not answer `?`, yet a frame written to the USB port still produced the right DE pulse on the analyzer and the ADAPTER LED stayed on: the probe link had failed, the AG32 had not.
 Escalation order: (1) test the AG32 through the other path (USB data port with a known frame, `?` in SNIFF / LOOPBACK, mode LEDs) and note the result; (2) replug the DAP-Link only (reseat SWD) and retry `read_diag.ps1`, which does not reset the CPU (the counters survive); (3) only then power-cycle everything.
 The same text is in the `ag32-build-flash` skill, section 5. After the DAP-Link replug the counters were intact (`loops` 74 M, `usb_mounts` 1): the board had not been reset.
+
+### 7.2 Results, ADAPTER over USB (assistant + owner, 2026-10-26, COM21, jumper PIN_22, no slave on the bus)
+- **QModMaster** (owner capture `docs/bench/2026-10-26_usb_adapter_qmodmaster.csv`, analysed with `bench_analyze.py --tx 0 --de 1`): 49 frames = 49 DE pulses (one per frame), 483 characters, 0 parity/stop errors; FC03 count 1/3/7/8/9/10 (8 bytes) and FC16 x3 registers (15 bytes) each one contiguous frame; **lead 6.8 .. 13.0 us, tail 6.6 .. 6.7 us**, character pitch 1152 us, longest DE-high 17.3 ms (15 bytes). This also settles the open point of the plan: QModMaster FC03 count 10 and FC16 arrive as one write, **T_idle = 3 ms stays**.
+- **Byte-by-byte writer** (one `write()` per byte, 8 / 25 / 64 / 100 / 256 bytes, 3 repetitions each, 9600 8E1): `pc_frames` = `frames_tx` = 3, 0 dropped, 0 discarded, `tx_done_bad` 0, bytes counted exactly. The short-packet rule would have split every one of these.
+- **One write of 8 / 25 / 64 / 100 / 128 / 256 bytes** (x3 each): one frame each, counters exact (64 and 128 have no ZLP: closed by the idle rule).
+- **Stress** (`usb_bench.py adapter-stress`, 100 frames of 8 bytes per step, read_diag deltas; counters exact, `tx_done_bad` 0 everywhere, 0 `frames_dropped`, 0 bytes lost):
+
+| period (ms) | 50 | 20 | 12 | 10 | 9.5 | 9 | 8 | 5 | 0 (back to back) |
+|---|---|---|---|---|---|---|---|---|---|
+| frames on the bus (of 100) | 100 | 100 | 100 | 100 | 100 | 100 | 92 | 44 | 4 |
+| back-pressure episodes (`uf_stalls`) | 0 | 0 | 0 | 0 | 0 | 0 | 21 | 24 | 0 |
+
+  Every byte arrives (800 of 800) but from about 9 ms (the bus frame time, 9.2 ms) down the host's writes pile up in the USB FIFO behind the busy bus and the framer pulls several of them out within 3 ms of each other: **they merge into one longer frame** (documented limit of the rule: a master that pipelines faster than the bus can carry is outside the contract; UART baseline lost frames above 60 requests/s, here none is lost but merged). At 9 ms and above (every real master, which waits for the response) 1:1 without exception.
+  Possible later improvement if wanted: remember the arrival time of each USB packet in the FIFO so that frames written apart stay apart under back-pressure.
+- **Line coding walk** (`usb_bench.py line-coding`): 9600 8E1 -> 19200 8N2 -> 115200 8O1 -> 9600 8E1 -> 300 baud (refused) -> 9600 8E1.5 (refused) -> 115200 8N1 -> 9600 8E1: 8 requests, `frames_tx` +6, `lc_rejected_events` +2, `usb_refused_bytes` +16, `uf_discarded_frames` 0: the two unsupported settings put nothing on the bus. Analyzer decode of the six frames (baud / parity / stop) and the LED blink: owner capture requested.
