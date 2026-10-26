@@ -160,3 +160,7 @@ Frames written faster than the bus can carry them merge on any real RS-485 adapt
 - the ADAPTER LED goes dark for 100 ms at every new episode (same indication as a dropped frame, shorter).
 Reading the stress table of 7.2 with this in mind: from 8 ms to 5 ms the merges come with stalls (the bus is the bottleneck: 21 / 24 episodes); at 0 ms (back to back) the writes are less than the 3 ms idle time apart, so the framer merges them without any back-pressure (0 stalls). A merge is therefore **not always announced by the counter**: only the queue-full case is. Bytes are never lost (800 of 800 in every step); a merged frame is a longer frame that the slave sees as invalid.
 Verified after the change (firmware re-flashed): stress at 8 ms -> 91 of 100 frames on the bus, 21 stalls (LED effect: owner to confirm); at 0 ms -> 4 frames, 0 stalls.
+
+### 7.5 Soak waveform evidence (owner capture during the 1-hour random-size soak, `docs/bench/2026-10-26_usb_soak_slice.csv`, 7.5 s, analysed with `bench_analyze.py --tx 0 --de 1`)
+36 DE pulses = 36 frames (one DE pulse each; sizes 8 x7, 25 x5, 64 x6, 100 x6, 128 x7, 256 x5 characters), 3341 characters, 0 parity / stop errors, **lead 6.6 .. 12.4 us, tail 6.6 .. 6.7 us**, character pitch 1152 .. 1153 us, no merged or split frame; the 256-byte frames hold DE high for 295.0 ms without dropout.
+The counters of the whole hour (`usb_bench.py soak-random`, firmware deltas) follow below once the run has finished.
