@@ -211,6 +211,12 @@ static void uart0_set_baud(uint32_t baud) { uart0_set_format(baud, LCR_8N1); }
 static uint8_t led_shadow = 0xFF;
 static uint32_t led_frame_until, drop_led_until;
 static int led_frame_on;
+// Self-test verdict on the LEDs (field triage without a PC, rtutap_selftest.h): PASS = all four LEDs blink together 3 times (400 ms on / 400 ms off), then the mode display resumes;
+// FAIL = the error LED stays solid until the next self-test, a press of SW2 or a mode change. The error LED is the frame / activity LED (LED_BIT_ERROR).
+enum { VD_NONE = 0, VD_PASS = 1, VD_FAIL = 2 };
+static int vd_state;
+static uint32_t vd_t0;
+#define LED_BIT_ERROR LED_BIT_FRAME
 
 static void led_write(uint8_t lit) {
   uint8_t pins = LED_ACTIVE_HIGH ? (uint8_t)(lit & 0xFu) : (uint8_t)(~lit & 0xFu);
@@ -228,6 +234,8 @@ static void led_update(void) {
   }
   else if (cur_mode == MODE_LOOPBACK) lit |= 1u << LED_BIT_LOOPBACK;
   if (led_frame_on) lit |= 1u << LED_BIT_FRAME;
+  if (vd_state == VD_PASS) { uint8_t o; if (rt_vd_pass_pattern(now - vd_t0, &o)) lit = o; else vd_state = VD_NONE; }     // the blink replaces the mode display while it runs
+  else if (vd_state == VD_FAIL) lit |= 1u << LED_BIT_ERROR;
   led_write(lit);
 }
 
@@ -300,7 +308,7 @@ static void print_mode_line(void) {
   char t[120]; unsigned n = 0;
   const char *a = "== mode "; while (*a) t[n++] = *a++;
   a = mode_name(cur_mode); while (*a) t[n++] = *a++;
-  if (cur_mode != MODE_ADAPTER) { a = cur_mode == MODE_SNIFF ? " (key: ?)" : " (keys: ? T L, SW2 = T)"; while (*a) t[n++] = *a++; }
+  if (cur_mode != MODE_ADAPTER) { a = cur_mode == MODE_SNIFF ? " (key: ?)" : " (keys: ? T L F, SW2 = T)"; while (*a) t[n++] = *a++; }
   a = " bus "; while (*a) t[n++] = *a++;
   n = put_bus(t, n, &bus_cfg);
   a = " =="; while (*a) t[n++] = *a++;
@@ -342,6 +350,7 @@ static void print_banner(void) {
 static void enter_mode(int mode) {
   static const rt_ad_ops_t ops = { ad_tx_frame, ad_tx_idle, ad_to_pc };
   cur_mode = mode;
+  vd_state = VD_NONE;
 #if RT_LINK_USB
   lc_rejected = 0;
   if (mode == MODE_ADAPTER && lc_host_valid) {              // the host's last SET_LINE_CODING (sent when it opened the port, maybe in another mode) is the ADAPTER's bus configuration
@@ -638,6 +647,7 @@ static void run_selftest(void) {
   uint32_t base_errors = fmt.stream_errors + fmt.overflow_events, base_drop = con_dropped_lines;
   static const rt_buscfg_t def = RT_BUSCFG_DEFAULT;
   if (!rt_buscfg_equal(&bus_cfg, &def)) { con_line("SELFTEST SKIPPED: the timing checks need the default bus configuration 9600 8E1 (`@CFG 9600 E 1`)"); return; }
+  vd_state = VD_NONE;
   con_line("SELFTEST start (LOOPBACK, 10 cycles: request, response after 20 ms, every 5th cycle a frame with a wrong CRC)");
   rt_st_begin(&st, SELFTEST_CYCLES);
   tx_done_seen = fmt.tx_done;
@@ -656,7 +666,8 @@ static void run_selftest(void) {
   pump(30);
   st.extra_errors = (fmt.stream_errors + fmt.overflow_events - base_errors) + (con_dropped_lines - base_drop);
   st_active = 0;
-  rt_st_result(&st, res, sizeof res);
+  vd_state = rt_st_result(&st, res, sizeof res) ? VD_PASS : VD_FAIL;
+  vd_t0 = UTIL_GetUSec();
   con_line(res);
 }
 
@@ -842,7 +853,7 @@ int main(void) {
 
     int raw = (sr & RT_ST_BTN) ? 1 : 0;                      // SW2, debounced 30 ms; a press in LOOPBACK = key 'T'
     if (raw != btn_raw) { btn_raw = raw; btn_t = now; }
-    else if (raw != btn_state && (uint32_t)(now - btn_t) >= 30000u) { btn_state = raw; if (raw && cur_mode == MODE_LOOPBACK) pending_key = 'T'; }
+    else if (raw != btn_state && (uint32_t)(now - btn_t) >= 30000u) { btn_state = raw; if (raw) vd_state = VD_NONE; if (raw && cur_mode == MODE_LOOPBACK) pending_key = 'T'; }
 
 #if RT_LINK_USB
     if (cfg_req_pending) {                                   // `@CFG` (SNIFF / LOOPBACK): new bus configuration, the core restarts with it
@@ -867,6 +878,7 @@ int main(void) {
       else if (cur_mode == MODE_LOOPBACK) {
         if (k == 'T' || k == 't') run_selftest();
         else if (k == 'L') led_test();
+        else if (k == 'F') { vd_state = VD_FAIL; con_line("SELFTEST FORCED FAIL display (LED check of the verdict only; no test was run)"); }
 #if !RT_LINK_USB
         else if (k == 'B') baud_sweep();
         else if (k == 'D') dlcheck();

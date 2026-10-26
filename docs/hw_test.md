@@ -177,3 +177,13 @@ The counters of the whole hour (`usb_bench.py soak-random`, firmware deltas) fol
 
 ### 7.7 Host-tool reconnect on hardware (owner, 2026-10-26)
 ESP32 generator running, `rtutap sniff --port COM21 --bus-baud 9600 --bus-parity E --bus-stop 1`, USB1 unplugged for ~5 s and replugged: **the tool reconnected by itself and resumed decoding frames without restarting the command. PASS.** (Host task 1 of docs/phase7c_usb_plan.md; the unit tests use a fake transport.) Not covered: NRST while the tool holds the port, and a flash cycle; whether the `@CFG` was re-applied was not read from the screen (the tool is written to re-send it, and the decode after the replug was correct).
+
+### 7.8 Self-test verdict on the LEDs (owner request 2026-10-26; firmware `main.c` `vd_state`, pattern function `rt_vd_pass_pattern` in `rtutap_selftest.c`, PC-tested)
+After a LOOPBACK self-test, started by `T` (over the CDC or UART0) or by SW2:
+- **PASS:** all four LEDs blink together 3 times, 400 ms on / 400 ms off (2.4 s), then the normal mode display resumes (LED2 for LOOPBACK). The blink is non-blocking (it replaces the mode display while it runs; the loop keeps working).
+- **FAIL:** the error LED stays solid until the next self-test, a press of SW2 (the press also starts the next test in LOOPBACK), or a mode change. **The error LED is LED3 (PIN_28), the frame / activity LED** -- the other three show the mode; `LED_BIT_ERROR` in `main.c` is the one place to change it. A solid LED3 is not mistaken for activity because activity is a 40 ms pulse.
+- The LEDs are active-low (`LED_ACTIVE_HIGH 0`); the pattern is in logical levels and goes through the same `led_write()`.
+- Tests: `test_adapter_selftest.py` checks the PASS pattern at the phase boundaries (0, 399,999, 400,000, ..., 2,399,999 us on/off, over from 2,400,000 us, 32-bit extremes). The FAIL path and the SW2 / `T` triggers are hardware checks (owner, by eye):
+  - [ ] PASS by `T` (`usb_bench.py loopback-check` or a terminal): 3 blinks of all four LEDs, then LED2 steady.
+  - [ ] PASS by SW2: same.
+  - [ ] FAIL: a real failure cannot be provoked in LOOPBACK (the test is internal), so the service key **`F`** (LOOPBACK, like `L`) forces the FAIL display: LED3 must turn on and stay on; a press of SW2 clears it (and starts a self-test, which on PASS blinks all four LEDs and ends with LED3 off); `T` clears it too. Key `F` prints `SELFTEST FORCED FAIL display (LED check of the verdict only; no test was run)` and is not a test result.

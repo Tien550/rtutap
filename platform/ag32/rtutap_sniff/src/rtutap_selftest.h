@@ -28,4 +28,11 @@ void rt_st_tx_done(rt_selftest_t *st, unsigned bytes, unsigned flags);
 // the verdict line ("SELFTEST PASS ..." / "SELFTEST FAIL ... reasons"); returns 1 for PASS
 int rt_st_result(const rt_selftest_t *st, char *line, size_t size);
 
+// Verdict on the LEDs (field triage without a PC). PASS: all four LEDs blink together RT_VD_BLINKS times, RT_VD_HALF_US on / RT_VD_HALF_US off, then the normal mode display resumes.
+// FAIL: one LED (the caller picks it) stays solid until the next self-test or a button press. Both are pure functions of the time since the verdict.
+#define RT_VD_BLINKS  3u
+#define RT_VD_HALF_US 400000u
+// PASS pattern: returns 1 while the pattern runs and sets *lit to 0xF (on phase) or 0x0 (off phase) -- the caller shows *lit instead of the mode display; returns 0 when it is over.
+int rt_vd_pass_pattern(uint32_t elapsed_us, uint8_t *lit);
+
 #endif

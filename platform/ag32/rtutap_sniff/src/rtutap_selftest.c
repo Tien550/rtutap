@@ -87,3 +87,10 @@ int rt_st_result(const rt_selftest_t *st, char *line, size_t size) {
   *w.p = 0;
   return ok;
 }
+
+int rt_vd_pass_pattern(uint32_t elapsed_us, uint8_t *lit) {
+  uint32_t phase = elapsed_us / RT_VD_HALF_US;
+  if (phase >= 2u * RT_VD_BLINKS) return 0;
+  *lit = (phase % 2u == 0u) ? 0xFu : 0x0u;
+  return 1;
+}

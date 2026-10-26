@@ -202,6 +202,11 @@ def selftest():
     assert 'stream/overflow errors' in verdict(selftest_stream() + [ev(4, 0, 3, 9_100_000)])
     assert 'stream/overflow errors' in verdict(selftest_stream(), extra=1)
     assert 'SELFTEST FAIL' in verdict([])                              # nothing at all
+    # verdict LEDs: PASS = 3 blinks, 400 ms on / 400 ms off, all four LEDs, then over
+    exe = build('vd_cli.c', 'rtutap_selftest.c')
+    pts = [0, 1, 399_999, 400_000, 799_999, 800_000, 1_199_999, 1_200_000, 1_600_000, 2_000_000, 2_399_999, 2_400_000, 2_400_001, 10_000_000, 4_294_967_295]
+    out = run(exe, ''.join(f'{p}' + chr(10) for p in pts))
+    assert out == ['1 F', '1 F', '1 F', '1 0', '1 0', '1 F', '1 F', '1 0', '1 F', '1 0', '1 0', '0 AA', '0 AA', '0 AA', '0 AA'], out
     print('rtutap_selftest: all tests passed')
 
 
