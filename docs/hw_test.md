@@ -191,3 +191,6 @@ After a LOOPBACK self-test, started by `T` (over the CDC or UART0) or by SW2:
   - [x] **PASS** by SW2 and by `T`: all four LEDs blink 3 times, then LED2 steady. (owner, by eye, 2026-10-26: as described)
   - [x] **FAIL** by `F` (the test takes about 2.3 s, then the pattern): all four LEDs blink ONCE, then LED2 steady; the log shows `SELFTEST FAIL`. Send `T` right after: 3 blinks. (owner, by eye, 2026-10-26: as described; the earlier report of a 3-blink pattern after `F` did not occur again with the real fault injection)
   - [x] Nothing else changes the mode display afterwards. (owner, by eye)
+
+### 7.9 The three LOOPBACK test modes (summary, 2026-10-26)
+`T` / SW2 self-test (PASS, hardware result 7.8 and `usb_bench.py loopback-check`: `SELFTEST PASS cycles=10 req=10 resp=10 bad=2 other=0 tx_done=22 rsp_ms=20.299..20.345`), `F` fault injection (real judge FAIL, `SELFTEST FAIL cycles=10 req=10 resp=10 bad=0 other=2 tx_done=22 ... WRONG: bad-CRC frames, unexpected frames`, LEDs blink once), `L` LED test (LED map and active-low polarity measured by the owner, `docs/ag32/BOARD.md`). The table with the keys is in the README ("LOOPBACK Test Modes"). Bench status: `T` and `F` confirmed by eye and in the log; `L` done once on 2026-10-26 (Phase 7b) and not repeated with the USB firmware.

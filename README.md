@@ -51,6 +51,16 @@ Operating modes are selected via physical carrier board pins with internal pull-
 | **LOOPBACK** | `10` (PIN_21 to GND) | Internal self-test: TX routes to RX inside FPGA fabric. | Transceiver disabled; DE forced to 0; external TX pin idles high. |
 | **SOFTWARE** | `00` (Both grounded) | Mode selected by software `CTRL.mode` register. | Follows safety rules of chosen mode. |
 
+### LOOPBACK Test Modes (jumper PIN_21 to GND; keys are sent over the USB CDC port, or UART0 / COM17, SW2 = key `T`)
+
+| Key | Test | What it does | Result shown |
+|---|---|---|---|
+| `T` or SW2 | **Self-test** | 10 cycles inside the FPGA: request, response 20 ms later, and every 5th cycle a frame with a wrong CRC; the judge checks bytes, CRC flags, response time (20.3 ms) and the TX-done events. Needs the default bus configuration 9600 8E1 (otherwise `SELFTEST SKIPPED`). | `SELFTEST PASS` / `SELFTEST FAIL ... WRONG: ...` line, and the LED verdict: PASS = 4 LEDs blink 3 times, FAIL = 4 LEDs blink once |
+| `F` | **Fault injection** | The same self-test, but the wrong-CRC frame is sent with a VALID CRC. The judge must report FAIL: it proves the whole verdict path (judge, log, LEDs), not only the display. | `SELFTEST FAULT INJECTION` line, then `SELFTEST FAIL`, 4 LEDs blink once |
+| `L` | **LED test** | 11 steps of 3 s drive PIN_25 … PIN_28 through all patterns (the pin levels are printed); checks LED polarity and order on a new board. | `LEDTEST step NN: PIN_25=H ...` lines |
+
+`?` prints the status (mode, bus configuration, counters) in every mode. On the UART0-as-data-port build (`pio run -e debug_uart0`) there are two more service keys: `B` (DAP-Link baud sweep) and `D` (DAP-Link COM bridge check). Details and the hardware results: [`docs/hw_test.md`](docs/hw_test.md) §6, §7.8; the LED test: `docs/ag32/BOARD.md`.
+
 ### LED Indication (PIN_25 … PIN_28, active-low, driven by the firmware)
 
 | LED | Pin | Meaning |
