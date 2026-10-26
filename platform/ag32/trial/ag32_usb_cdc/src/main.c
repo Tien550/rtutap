@@ -23,9 +23,11 @@ void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts) {
 }
 
 static void cdc_task(void) {
-  if (tud_cdc_available()) {
+  // echo only what fits into the TX FIFO (tud_cdc_write returns the accepted count; ignoring it loses data when the host reads slowly)
+  uint32_t room = tud_cdc_write_available();
+  if (room && tud_cdc_available()) {
     char buf[64];
-    uint32_t n = tud_cdc_read(buf, sizeof buf);
+    uint32_t n = tud_cdc_read(buf, room < sizeof buf ? room : sizeof buf);
     rx_bytes += n;
     tx_bytes += tud_cdc_write(buf, n);
     tud_cdc_write_flush();
@@ -47,7 +49,8 @@ int main(void) {
     cdc_task();
     uint32_t portsc = USB->PORTSC;
     uint32_t now = UTIL_GetMSec();
-    if (portsc != portsc_last) {
+    // PORTSC bits 11:10 are the live D+/D- line status and flip with every packet: not an event (printing them blocked the loop and flooded the console)
+    if ((portsc & ~0xC00u) != (portsc_last & ~0xC00u)) {
       printf("[%lu ms] PORTSC=0x%08lx (connect=%d speed=%lu) USBSTS=0x%08lx mounted=%d suspended=%d\r\n", (unsigned long)now, (unsigned long)portsc,
              (int)((portsc & USB_PORTSC_CCS) != 0), (unsigned long)((portsc & USB_PORTSC_PSPD) >> USB_PORTSC_PSPD_OFFSET), (unsigned long)USB->USBSTS,
              (int)tud_mounted(), (int)tud_suspended());
@@ -55,7 +58,7 @@ int main(void) {
     }
     if ((uint32_t)(now - t_last) >= 1000u) {
       t_last = now;
-      if (tud_cdc_connected()) {
+      if (tud_cdc_connected() && rx_bytes == 0) {                  // the alive line only until the PC has sent something (the echo tests compare the stream byte by byte)
         char line[48];
         int n = snprintf(line, sizeof line, "RTUtap USB trial alive %lu\r\n", (unsigned long)n_alive++);
         tx_bytes += tud_cdc_write(line, (uint32_t)n);
