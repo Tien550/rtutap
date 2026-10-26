@@ -234,24 +234,40 @@ wire [3:0]  ext_dma_DMACCLR;
 wire [3:0]  ext_dma_DMACTC;
 wire [3:0]  local_int;
 
-assign mem_ahb_hreadyout = 1'b1;
-assign mem_ahb_hresp     = 1'b0;
-assign mem_ahb_hrdata    = 32'b0;
-
-assign slave_ahb_hsel   = 1'b0;
-assign slave_ahb_hready = 1'b1;
-assign slave_ahb_htrans = 2'b0;
-assign slave_ahb_hsize  = 3'b0;
-assign slave_ahb_hburst = 3'b0;
-assign slave_ahb_hwrite = 1'b0;
-assign slave_ahb_haddr  = 32'b0;
-assign slave_ahb_hwdata = 32'b0;
-
-assign ext_dma_DMACBREQ  = 4'b0;
-assign ext_dma_DMACLBREQ = 4'b0;
-assign ext_dma_DMACSREQ  = 4'b0;
-assign ext_dma_DMACLSREQ = 4'b0;
-assign local_int         = 4'b0;
+usb_stub_ip macro_inst(
+  .sys_clock          (sys_gck            ),
+  .bus_clock          (bus_clk            ),
+  .resetn             (sys_resetn         ),
+  .stop               (sys_ctrl_stop      ),
+  .mem_ahb_htrans     (mem_ahb_htrans     ),
+  .mem_ahb_hready     (mem_ahb_hready     ),
+  .mem_ahb_hwrite     (mem_ahb_hwrite     ),
+  .mem_ahb_haddr      (mem_ahb_haddr      ),
+  .mem_ahb_hsize      (mem_ahb_hsize      ),
+  .mem_ahb_hburst     (mem_ahb_hburst     ),
+  .mem_ahb_hwdata     (mem_ahb_hwdata     ),
+  .mem_ahb_hreadyout  (mem_ahb_hreadyout  ),
+  .mem_ahb_hresp      (mem_ahb_hresp      ),
+  .mem_ahb_hrdata     (mem_ahb_hrdata     ),
+  .slave_ahb_hsel     (slave_ahb_hsel     ),
+  .slave_ahb_hready   (slave_ahb_hready   ),
+  .slave_ahb_hreadyout(slave_ahb_hreadyout),
+  .slave_ahb_htrans   (slave_ahb_htrans   ),
+  .slave_ahb_hsize    (slave_ahb_hsize    ),
+  .slave_ahb_hburst   (slave_ahb_hburst   ),
+  .slave_ahb_hwrite   (slave_ahb_hwrite   ),
+  .slave_ahb_haddr    (slave_ahb_haddr    ),
+  .slave_ahb_hwdata   (slave_ahb_hwdata   ),
+  .slave_ahb_hresp    (slave_ahb_hresp    ),
+  .slave_ahb_hrdata   (slave_ahb_hrdata   ),
+  .ext_dma_DMACBREQ   (ext_dma_DMACBREQ   ),
+  .ext_dma_DMACLBREQ  (ext_dma_DMACLBREQ  ),
+  .ext_dma_DMACSREQ   (ext_dma_DMACSREQ   ),
+  .ext_dma_DMACLSREQ  (ext_dma_DMACLSREQ  ),
+  .ext_dma_DMACCLR    (ext_dma_DMACCLR    ),
+  .ext_dma_DMACTC     (ext_dma_DMACTC     ),
+  .local_int          (local_int          )
+);
 
 wire [7:0] gpio0_io_out_data;
 wire [7:0] gpio0_io_out_en;
