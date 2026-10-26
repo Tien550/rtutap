@@ -31,21 +31,38 @@ def pytest_configure(config):
 # `make test-ci` (RTUTAP_CI=1) keeps these directories whole and, for the three heavy modules, only the listed cheapest cell of each. Measured with 10 parallel workers
 # (2026-10-26): the kept set is about 600 CPU-seconds, the three heavy modules together 1900 (frame_detector 643, rtutap_core 824, tx_path 449). Everything else
 # (the full clock / baud matrix, volume runs, mutation checks) is local only: `make test`, `make test-full`, `make mutate`.
-CI_WHOLE_DIRS = {"baud_gen", "crc16_modbus", "event_fifo", "mode_ctrl", "regs", "selftest", "timestamp", "uart_rx", "uart_tx", "auto_de", "platform"}
-CI_CELLS = {
-    "tx_path/test_tx_path.py::test_prove_de",
-    "tx_path/test_tx_path.py::test_tx_path[12MHz-115200]",
-    "frame_detector/test_frame_detector.py::test_frame_detector[12MHz-115200]",
-    "rtutap_core/test_rtutap_core.py::test_rtutap_core[12MHz-38400-p2s1]",
+# The subset runs as two parallel CI jobs (RTUTAP_CI_SHARD=1 or 2, about 300 CPU-seconds each by the same measurement); without RTUTAP_CI_SHARD both shards run (make test-ci locally).
+CI_SHARDS = {
+    "1": {"dirs": {"rtutap_core", "uart_rx", "uart_tx", "baud_gen"},
+          "cells": {"rtutap_core/test_rtutap_core.py::test_rtutap_core[12MHz-38400-p2s1]"}},
+    "2": {"dirs": {"auto_de", "platform", "crc16_modbus", "event_fifo", "mode_ctrl", "regs", "selftest", "timestamp"},
+          "cells": {"tx_path/test_tx_path.py::test_prove_de",
+                    "tx_path/test_tx_path.py::test_tx_path[12MHz-115200]",
+                    "frame_detector/test_frame_detector.py::test_frame_detector[12MHz-115200]"}},
 }
+# rtutap_core is listed as a directory of shard 1 only to name its shard; its tests are selected by CELL, not as a whole directory
+CI_CELL_ONLY_DIRS = {"rtutap_core"}
+
+
+def _ci_selected(nodeid, shards):
+    top = nodeid.split("/")[0]
+    for sh in shards:
+        if nodeid in CI_SHARDS[sh]["cells"]:
+            return True
+        if top in CI_SHARDS[sh]["dirs"] and top not in CI_CELL_ONLY_DIRS:
+            return True
+    return False
 
 
 def pytest_collection_modifyitems(config, items):
     if os.environ.get("RTUTAP_CI") != "1":
         return
+    shard = os.environ.get("RTUTAP_CI_SHARD", "")
+    shards = [shard] if shard else list(CI_SHARDS)
+    assert all(sh in CI_SHARDS for sh in shards), f"RTUTAP_CI_SHARD must be 1 or 2, not {shard!r}"
     keep, drop = [], []
     for item in items:
-        (keep if item.nodeid.split("/")[0] in CI_WHOLE_DIRS or item.nodeid in CI_CELLS else drop).append(item)
+        (keep if _ci_selected(item.nodeid, shards) else drop).append(item)
     config.hook.pytest_deselected(items=drop)
     items[:] = keep
 

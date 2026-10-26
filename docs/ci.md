@@ -8,7 +8,7 @@
 |---|---|---|---|
 | `rtl` | `scripts/check_toolchain.sh --ci` | tool minimums: Icarus 12.0, Verilator 5.032, Yosys 0.52, cocotb 2.0, pytest 8.0, xdist 3.0 | `make check` |
 | `rtl` (matrix job "lint + SAT proofs") | `make lint` | `verilator --lint-only -Wall` on every RTL module, the self-test DUT and the AG32 wrapper with the vendor bridge; then the **SAT proofs** (`make prove-de`: DE pin 0 and TXD pin 1 outside ADAPTER, and the mode update rule) | `make lint` |
-| `rtl` (matrix job "reduced tests") | `make test-ci` | a **reduced RTL test subset** (below) | `make test` (superset) |
+| `rtl` (matrix jobs "reduced tests 1/2" and "2/2") | `make test-ci` with `RTUTAP_CI_SHARD=1` / `2` | a **reduced RTL test subset** (below) | `make test` (superset) |
 | `host` | `make test-host` | host tool pytest (`host/tests`, 56 tests: decoders, CRC, COBS, pairing, CLI, reconnect with a fake transport, analyze, simulator) | `make test-host` |
 
 ### The reduced RTL subset (`make test-ci`, defined in `tb/conftest.py`: `CI_WHOLE_DIRS`, `CI_CELLS`)
@@ -57,3 +57,10 @@ The old workflow (no xdist, no timeouts) needed 31 to 45 minutes and was cancell
 | RTL reduced tests | 10 min 25 s |
 | Host tool pytest | 14 s |
 The wall time is the longest job (`reduced tests`): `make test-ci` takes about 9 minutes on the runner against 3.5 minutes on the development PC with two CPUs (about 2.5 times slower); the CAD suite setup from the cache is short (the lint job needs only 1 min 07 s in total). Margin to the 20-minute job limit: about 10 minutes.
+
+## Test shards (since the run after #7)
+`make test-ci` is split into two parallel jobs by `RTUTAP_CI_SHARD` (`tb/conftest.py`, `CI_SHARDS`), balanced by the measured CPU time (about 300 s each):
+- **Shard 1 (40 tests):** `rtutap_core` (the one cell `test_rtutap_core[12MHz-38400-p2s1]`), `uart_rx`, `uart_tx`, `baud_gen`.
+- **Shard 2 (36 tests):** `auto_de`, `platform`, `crc16_modbus`, `event_fifo`, `mode_ctrl`, `regs`, `selftest`, `timestamp`, and the cells of `tx_path` (`test_prove_de`, `test_tx_path[12MHz-115200]`) and `frame_detector` (`test_frame_detector[12MHz-115200]`).
+- Checked locally: 40 + 36 = 76 = the subset, no test in both shards, the union is identical to the unsharded list; `RTUTAP_CI_SHARD=3` stops with an error. Without `RTUTAP_CI_SHARD`, `make test-ci` runs both shards (local use).
+- Expected wall time: the longer shard, about half of the 10 minutes of run #7 plus the setup, roughly 6 minutes (an estimate until the first run is seen).
