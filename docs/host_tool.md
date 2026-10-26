@@ -47,25 +47,58 @@ rtutap --help
 
 ## 2. CLI Usage & Commands
 
-The tool provides three primary commands:
-1. `rtutap sniff`: Live monitoring of Modbus traffic.
-2. `rtutap send`: Sending Modbus requests in ADAPTER mode and waiting for responses.
-3. `rtutap replay`: Offline inspection and conversion of logs and simulation dumps.
+The tool provides four primary commands:
+1. `rtutap ports`: List connected serial ports and detect RTUtap devices.
+2. `rtutap sniff`: Live monitoring of Modbus traffic with auto-reconnect and `@CFG` bus setup.
+3. `rtutap send`: Sending Modbus requests in ADAPTER mode and waiting for responses.
+4. `rtutap replay`: Offline inspection and conversion of logs and simulation dumps.
 
-### A. Live Sniffing (`rtutap sniff`)
+---
+
+### A. Detecting Connected Devices (`rtutap ports`)
+
+Lists all detected serial/COM ports with their USB VID:PID, serial number, description, and identifies RTUtap hardware:
+
+```bash
+rtutap ports
+```
+
+Example output:
+```text
+Port     VID:PID    Serial Number                      Description                            Match
+---------------------------------------------------------------------------------------------------------
+COM21    CAFE:4001  313550411634383851A4CD007883024C   USB Serial Device (COM21)              <- RTUtap (USB CDC)
+COM17    CAFE:1001  32355041053932375269F50078010656   USB Serial (Interface 1) (COM17)       <- DAP-Link (UART0)
+COM22    10C4:EA60  0001                               Silicon Labs CP210x USB to UART Bridge
+```
+
+- **`CAFE:4001`**: RTUtap native USB CDC interface (Phase 7c firmware, with 128-bit hardware unique ID serial).
+- **`CAFE:1001`**: On-board DAP-Link CMSIS-DAP UART0 bridge.
+
+---
+
+### B. Live Sniffing (`rtutap sniff`)
 
 Monitors bus traffic on a serial port and displays formatted transactions in a real-time table.
 
 ```bash
-# Sniff today's AG32 firmware (text monitor output on UART0/COM17 at 115200 8N1):
-rtutap sniff --port COM17
+# Sniff on USB CDC port COM21 (or UART0 COM17):
+rtutap sniff --port COM21
+
+# Configure the RS-485 bus to 19200 8E1 via firmware @CFG command:
+rtutap sniff --port COM21 --bus-baud 19200 --bus-parity E --bus-stop 1
 
 # Sniff with CSV and JSON Lines export:
-rtutap sniff --port COM17 --csv capture.csv --jsonl capture.jsonl
+rtutap sniff --port COM21 --csv capture.csv --jsonl capture.jsonl
 
-# Sniff binary COBS event stream (future firmware / Phase 7 full):
-rtutap sniff --port COM17 --format events --baud 115200
+# Sniff binary COBS event stream (Phase 7 full):
+rtutap sniff --port COM21 --format events --baud 115200
 ```
+
+#### Reconnect Resilience & Buffering
+- **Survives Disconnects:** If the board is reset, reflashed, or unplugged/replugged, `rtutap sniff` catches the disconnection, logs `[DISCONNECTED]`, preserves open CSV/JSONL exporters, polls every 0.5 s (matching the port name or `CAFE:4001`), reopens upon re-enumeration, re-applies `--bus-baud` `@CFG`, logs `[RECONNECTED]`, and resumes sniffing seamlessly.
+- **Export Gap Markers:** A gap marker (`--- DISCONNECTED ---` / `{"event": "gap"}`) is recorded in CSV and JSONL files so data drop intervals are explicit.
+- **Line Buffering Contract:** `SerialTransport.readline()` never returns partial lines across read timeouts; partial chunks are accumulated until a newline (`\n`) is reached.
 
 #### Table Columns
 | Column | Description |
@@ -81,7 +114,7 @@ rtutap sniff --port COM17 --format events --baud 115200
 
 ---
 
-### B. ADAPTER Command (`rtutap send`)
+### C. ADAPTER Command (`rtutap send`)
 
 Sends a single Modbus RTU request frame in ADAPTER transparent raw byte mode, calculates and appends the CRC-16, waits for the response until silence $\ge t_{3.5}$ or timeout, verifies the response CRC, and decodes the response.
 
@@ -99,18 +132,21 @@ rtutap send --port COM17 --baud 9600 --parity E --slave 1 --fc 06 --addr 5 --val
 rtutap send --port COM17 --slave 1 --fc 03 --addr 0 --count 1 --timeout 0.5
 ```
 
-#### Execution Flow
-1. Automatically computes $t_{3.5}$ from the bus configuration (baud, parity, stop bits).
-2. Encodes the Modbus request and appends little-endian CRC-16.
-3. Transmits raw frame to the adapter over serial.
-4. Waits for the first byte of response up to `--timeout` seconds (default 1.0 s). If no byte arrives, reports:
+#### Execution Flow & ADAPTER Rules
+1. **One-ADU-One-`write()` Contract:** The request frame (PDU + CRC) is written in a single `write()` call so the operating system and USB CDC buffer deliver it back-to-back to the hardware shifter without inter-character gap violations ($t_{1.5}$).
+2. **3 ms Line Idle Rule:** The adapter core requires bus silence before driving DE; `rtutap send` guarantees line silence prior to frame transmission.
+3. Automatically computes $t_{3.5}$ from the bus configuration (baud, parity, stop bits).
+4. Encodes the Modbus request and appends little-endian CRC-16.
+5. Transmits raw frame to the adapter over serial.
+6. Waits for the first byte of response up to `--timeout` seconds (default 1.0 s). If no byte arrives, reports:
    `No response received from slave within 1.000s.`
-5. Accumulates incoming response bytes until bus silence $\ge t_{3.5}$.
-6. Verifies CRC-16 and decodes slave response data or exception.
+7. Accumulates incoming response bytes until bus silence $\ge t_{3.5}$.
+8. Verifies CRC-16 and decodes slave response data or exception.
+9. **Reconnect & Reset Handling:** If the target port is resetting or reappearing, `send` retries with backoff up to `--timeout`.
 
 ---
 
-### C. Offline Replay (`rtutap replay`)
+### D. Offline Replay (`rtutap replay`)
 
 Replays captured console logs (such as `docs/phase7a_selftest_log.txt`) or RTL simulation event dumps (such as `tb/` dumps) and optionally exports structured data.
 

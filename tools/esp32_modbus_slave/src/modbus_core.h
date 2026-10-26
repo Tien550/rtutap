@@ -55,5 +55,15 @@ int modbus_process_frame(const uint8_t *req,
  */
 size_t modbus_build_chatter_frame(uint8_t *buf, size_t max_len, uint8_t slave_addr, uint16_t seq);
 
+/**
+ * Traffic-generator frames for bench-testing RTUtap:
+ * modbus_build_gen_request  -> 01 03 00 00 00 01 + CRC (84 0A) [8 bytes]
+ * modbus_build_gen_response -> 01 03 02 12 34 + CRC (B5 33) [7 bytes]
+ * modbus_build_gen_bad_crc  -> 01 03 02 12 34 DE AD (bad CRC) [7 bytes]
+ */
+size_t modbus_build_gen_request(uint8_t *buf, size_t max_len);
+size_t modbus_build_gen_response(uint8_t *buf, size_t max_len);
+size_t modbus_build_gen_bad_crc(uint8_t *buf, size_t max_len);
+
 #endif // MODBUS_CORE_H
 

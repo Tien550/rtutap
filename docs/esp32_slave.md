@@ -44,6 +44,20 @@ This tool simulates a standard Modbus RTU slave node on an RS-485 bus, implement
                             GND
 ```
 
+### 1.3 Direct TTL Wiring for Bench Testing (No Transceiver)
+
+To test RTUtap before RS-485 transceiver modules arrive, the ESP32 UART TX can be connected directly to the AG32 RS-485 RX pin at **3.3 V TTL**:
+
+| ESP32 Pin | AG32 Board Pin | Signal / Role |
+|---|---|---|
+| **GPIO17** (classic) / **GPIO5** (S3) | **PIN_16** | 3.3V TTL TX $\to$ AG32 RS-485 RX input |
+| **GND** | **GND** | Common reference ground |
+
+> [!IMPORTANT]
+> - **Only connect ESP32 TX $\to$ AG32 PIN_16 and GND $\to$ GND**. Nothing else connected.
+> - Both devices operate at 3.3 V logic levels.
+> - In this direct TTL mode, use the **Traffic Generator Mode** (`gen on <period_ms>`) so the ESP32 drives valid Modbus transactions (both request and response) directly into RTUtap's sniffer.
+
 ---
 
 ## 2. Timing Implementation & Accuracy
@@ -98,7 +112,9 @@ Connect a serial terminal (PuTTY, PlatformIO Serial Monitor, or minicom) to the 
 | `chatter` | `polite <ms>` | Periodically send unsolicited telemetry frame (waits for bus idle $\ge t_{3.5}$). |
 | `chatter` | `rude <ms>` | Periodically send unsolicited frame regardless of bus state (provokes collisions). |
 | `chatter` | `off` | Stop chatter transmission. |
-| `reset` | – | Clear all active faults and reset statistics. |
+| `gen` | `on <period_ms>` | Start traffic generator mode (default period 1000 ms, min 50 ms). OFF by default, never auto-starts. |
+| `gen` | `off` | Stop traffic generator mode. |
+| `reset` | – | Clear all active faults, stop generator and reset statistics. |
 
 ---
 
@@ -139,7 +155,36 @@ Connect a serial terminal (PuTTY, PlatformIO Serial Monitor, or minicom) to the 
 
 ---
 
-## 7. Standalone Core Verification
+## 7. Traffic Generator Mode (Bench SNIFF Testing)
+
+The firmware includes an autonomous **traffic generator** designed specifically to test RTUtap's SNIFF monitor and host decoder before external RS-485 modules arrive.
+
+### Operation
+- **Safety Default:** The generator is **OFF** by default on boot and after reset. It never auto-starts, preventing unintended line pollution when connected to a live bus.
+- **Commands:**
+  - `gen on <period_ms>`: Enables the generator with the specified repeat period (default `1000` ms, minimum `50` ms).
+  - `gen off`: Stops the generator immediately.
+  - `status`: Displays generator status and cycle count.
+- **Frame Sequence Per Cycle:**
+  1. **Request Frame** (time $T$):
+     `01 03 00 00 00 01 84 0A` (8 bytes, Read Holding Regs addr=0, count=1).
+     - ESP32 console log: `[<ms>] TX [GEN REQ] (8 bytes): 01 03 00 00 00 01 84 0A`
+     - RTUtap firmware monitor: `[<ts>] len=8 CRC=OK  01 03 00 00 00 01 84 0A`
+     - RTUtap host tool (`rtutap sniff`): `REQ  #0001  1  0x03  ReadHoldingRegs(addr=0, count=1)`
+  2. **Response Frame** (time $T + 20\ \text{ms}$):
+     `01 03 02 12 34 B5 33` (7 bytes, response value `0x1234`).
+     - ESP32 console log: `[<ms>] TX [GEN RSP] (7 bytes): 01 03 02 12 34 B5 33`
+     - RTUtap firmware monitor: `[<ts>] len=7 CRC=OK  01 03 02 12 34 B5 33  rsp=+20.0ms`
+     - RTUtap host tool (`rtutap sniff`): `RSP  #0001  1  0x03  ReadHoldingRegsResp(1 regs: 0x1234)  rsp=+20.0ms`
+  3. **Deliberately Corrupt CRC Frame** (every 5th cycle at time $T + 40\ \text{ms}$):
+     `01 03 02 12 34 DE AD` (7 bytes, corrupted CRC `DE AD` instead of `B5 33`).
+     - ESP32 console log: `[<ms>] TX [GEN BAD_CRC] (7 bytes): 01 03 02 12 34 DE AD [BAD_CRC]`
+     - RTUtap firmware monitor: `[<ts>] len=7 CRC=BAD  01 03 02 12 34 DE AD`
+     - RTUtap host tool (`rtutap sniff`): `?    #0002  1  0x03  ReadHoldingRegsResp(...) CRC=BAD [expected B5 33, got DE AD]`
+
+---
+
+## 8. Standalone Core Verification
 
 The portable Modbus core (`modbus_core.cpp`, `modbus_crc.cpp`, `modbus_data.cpp`) has zero Arduino dependencies and is verified with standalone C++ unit tests:
 

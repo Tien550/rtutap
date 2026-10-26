@@ -46,6 +46,23 @@ class CsvExporter:
             "warnings": "; ".join(frame.warnings),
         }
         self._writer.writerow(row)
+        self._file.flush()
+
+    def write_gap_marker(self, message: str = "DISCONNECTED") -> None:
+        """Write a gap marker line into the CSV file."""
+        row = {
+            "timestamp_s": "",
+            "direction": "",
+            "slave": "",
+            "fc": "",
+            "summary": f"--- {message} ---",
+            "crc_ok": "",
+            "rsp_ms": "",
+            "hex_data": "",
+            "warnings": message,
+        }
+        self._writer.writerow(row)
+        self._file.flush()
 
     def close(self) -> None:
         if self._should_close and self._file:
@@ -78,6 +95,16 @@ class JsonlExporter:
             "warnings": frame.warnings,
         }
         self._file.write(json.dumps(item) + "\n")
+        self._file.flush()
+
+    def write_gap_marker(self, message: str = "DISCONNECTED") -> None:
+        """Write a gap marker object into the JSONL file."""
+        item = {
+            "event": "gap",
+            "message": message,
+        }
+        self._file.write(json.dumps(item) + "\n")
+        self._file.flush()
 
     def close(self) -> None:
         if self._should_close and self._file:

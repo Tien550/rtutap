@@ -353,3 +353,41 @@ size_t modbus_build_chatter_frame(uint8_t *buf, size_t max_len, uint8_t slave_ad
     modbus_append_crc(buf, 5);
     return 7;
 }
+
+size_t modbus_build_gen_request(uint8_t *buf, size_t max_len) {
+    if (max_len < 8) return 0;
+    // Standard test request: 01 03 00 00 00 01 + CRC (84 0A)
+    buf[0] = 0x01;
+    buf[1] = 0x03;
+    buf[2] = 0x00;
+    buf[3] = 0x00;
+    buf[4] = 0x00;
+    buf[5] = 0x01;
+    modbus_append_crc(buf, 6);
+    return 8;
+}
+
+size_t modbus_build_gen_response(uint8_t *buf, size_t max_len) {
+    if (max_len < 7) return 0;
+    // Standard test response: 01 03 02 12 34 + CRC (B5 33)
+    buf[0] = 0x01;
+    buf[1] = 0x03;
+    buf[2] = 0x02;
+    buf[3] = 0x12;
+    buf[4] = 0x34;
+    modbus_append_crc(buf, 5);
+    return 7;
+}
+
+size_t modbus_build_gen_bad_crc(uint8_t *buf, size_t max_len) {
+    if (max_len < 7) return 0;
+    // Standard test response with intentionally corrupted CRC (DE AD instead of B5 33)
+    buf[0] = 0x01;
+    buf[1] = 0x03;
+    buf[2] = 0x02;
+    buf[3] = 0x12;
+    buf[4] = 0x34;
+    buf[5] = 0xDE;
+    buf[6] = 0xAD;
+    return 7;
+}

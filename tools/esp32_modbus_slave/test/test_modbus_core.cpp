@@ -399,6 +399,37 @@ static void test_fault_injection() {
     assert(chatter[3] == 0x01 && chatter[4] == 0x23);
 }
 
+static void test_generator_frames() {
+    printf("[TEST] Traffic generator frame construction...\n");
+    uint8_t buf[16];
+
+    // Buffer capacity boundary checks
+    assert(modbus_build_gen_request(buf, 7) == 0);
+    assert(modbus_build_gen_response(buf, 6) == 0);
+    assert(modbus_build_gen_bad_crc(buf, 6) == 0);
+
+    // Request: 01 03 00 00 00 01 84 0A
+    size_t rlen = modbus_build_gen_request(buf, sizeof(buf));
+    assert(rlen == 8);
+    const uint8_t expected_req[8] = { 0x01, 0x03, 0x00, 0x00, 0x00, 0x01, 0x84, 0x0A };
+    assert(memcmp(buf, expected_req, 8) == 0);
+    assert(modbus_check_crc(buf, 8) == true);
+
+    // Response: 01 03 02 12 34 B5 33
+    size_t plen = modbus_build_gen_response(buf, sizeof(buf));
+    assert(plen == 7);
+    const uint8_t expected_rsp[7] = { 0x01, 0x03, 0x02, 0x12, 0x34, 0xB5, 0x33 };
+    assert(memcmp(buf, expected_rsp, 7) == 0);
+    assert(modbus_check_crc(buf, 7) == true);
+
+    // Bad CRC frame: 01 03 02 12 34 DE AD
+    size_t blen = modbus_build_gen_bad_crc(buf, sizeof(buf));
+    assert(blen == 7);
+    const uint8_t expected_bad[7] = { 0x01, 0x03, 0x02, 0x12, 0x34, 0xDE, 0xAD };
+    assert(memcmp(buf, expected_bad, 7) == 0);
+    assert(modbus_check_crc(buf, 7) == false);
+}
+
 int main() {
     printf("=== ESP32 Modbus Slave Core Unit Tests ===\n");
     test_crc();
@@ -412,6 +443,7 @@ int main() {
     test_exceptions();
     test_broadcast();
     test_fault_injection();
+    test_generator_frames();
     printf("=== ALL UNIT TESTS PASSED ===\n");
     return 0;
 }

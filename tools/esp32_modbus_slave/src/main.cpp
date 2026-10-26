@@ -42,6 +42,14 @@ static uint32_t lastBusActivityUs = 0;
 static bool transmitting = false;
 static uint16_t chatterSeq = 0;
 
+// Traffic generator state
+static bool gen_enabled = false;
+static uint32_t gen_period_ms = 1000;
+static uint32_t gen_cycle_counter = 0;
+static uint8_t gen_step = 0;
+static uint32_t gen_cycle_start_ms = 0;
+static uint32_t gen_next_tx_ms = 0;
+
 // Console line buffer
 static char cmdBuf[128];
 static size_t cmdLen = 0;
@@ -50,7 +58,7 @@ static size_t cmdLen = 0;
 static void printHelp();
 static void printStatus();
 static bool configureLine(uint32_t baud, char parity, uint8_t stopbits, bool saveToNvs);
-static void sendResponse(const uint8_t *frame, size_t len, const FaultAppliedReport &report);
+static void sendResponse(const uint8_t *frame, size_t len, const FaultAppliedReport &report, const char *tag = NULL);
 static void handleConsoleInput();
 static void executeCommand(char *cmd);
 
@@ -120,12 +128,12 @@ static bool configureLine(uint32_t baud, char parity, uint8_t stopbits, bool sav
     }
 
     Serial.printf("Line configured: %u baud, 8%c%d (t1.5=%u us, t3.5=%u us)\r\n",
-                  currentBaud, currentParity, currentStopBits, t15_us, t35_us);
+                  (unsigned)currentBaud, currentParity, currentStopBits, (unsigned)t15_us, (unsigned)t35_us);
     return true;
 }
 
 // ---- Transmit with hardware-verified DE timing ------------------------------
-static void sendResponse(const uint8_t *frame, size_t len, const FaultAppliedReport &report) {
+static void sendResponse(const uint8_t *frame, size_t len, const FaultAppliedReport &report, const char *tag) {
     if (len == 0) return;
 
     transmitting = true;
@@ -178,14 +186,18 @@ static void sendResponse(const uint8_t *frame, size_t len, const FaultAppliedRep
     transmitting = false;
 
     // Console logging
-    Serial.printf("[%lu ms] TX (%u bytes): ", millis(), (unsigned)len);
+    Serial.printf("[%lu ms] TX ", (unsigned long)millis());
+    if (tag) {
+        Serial.printf("[%s] ", tag);
+    }
+    Serial.printf("(%u bytes): ", (unsigned)len);
     for (size_t i = 0; i < len; ++i) {
         Serial.printf("%02X ", frame[i]);
     }
-    if (report.delayed) Serial.printf("[DELAY %ums] ", report.delay_ms);
-    if (report.gap_inserted) Serial.printf("[GAP after #%d: %ums] ", report.gap_byte_idx, report.gap_ms);
+    if (report.delayed) Serial.printf("[DELAY %ums] ", (unsigned)report.delay_ms);
+    if (report.gap_inserted) Serial.printf("[GAP after #%d: %ums] ", report.gap_byte_idx, (unsigned)report.gap_ms);
     if (report.bad_crc) Serial.print("[BAD_CRC] ");
-    if (report.forced_exception) Serial.printf("[FORCED_EXC %02X] ", report.exception_code);
+    if (report.forced_exception) Serial.printf("[FORCED_EXC %02X] ", (unsigned)report.exception_code);
     Serial.println();
 }
 
@@ -245,7 +257,7 @@ void loop() {
     if (rxLen > 0 && !transmitting) {
         if ((nowUs - lastRxByteUs) >= t35_us) {
             // Log incoming request
-            Serial.printf("[%lu ms] RX (%u bytes): ", nowMs, (unsigned)rxLen);
+            Serial.printf("[%lu ms] RX (%u bytes): ", (unsigned long)nowMs, (unsigned)rxLen);
             for (size_t i = 0; i < rxLen; ++i) {
                 Serial.printf("%02X ", rxBuffer[i]);
             }
@@ -290,10 +302,61 @@ void loop() {
                 size_t cLen = modbus_build_chatter_frame(chatterBuf, sizeof(chatterBuf), slaveAddress, ++chatterSeq);
                 FaultAppliedReport cReport;
                 memset(&cReport, 0, sizeof(cReport));
-                Serial.printf("[%lu ms] CHATTER (%s): ", nowMs,
+                Serial.printf("[%lu ms] CHATTER (%s): ", (unsigned long)nowMs,
                               faults.chatter_mode == CHATTER_POLITE ? "POLITE" : "RUDE");
                 sendResponse(chatterBuf, cLen, cReport);
                 faults.last_chatter_ms = nowMs;
+            }
+        }
+    }
+
+    // 5. Handle Traffic Generator
+    if (gen_enabled) {
+        if ((int32_t)(nowMs - gen_next_tx_ms) >= 0) {
+            if (gen_step == 0) {
+                // Emit request (01 03 00 00 00 01 84 0A)
+                uint8_t buf[16];
+                size_t len = modbus_build_gen_request(buf, sizeof(buf));
+                FaultAppliedReport rep;
+                memset(&rep, 0, sizeof(rep));
+                sendResponse(buf, len, rep, "GEN REQ");
+                gen_step = 1;
+                gen_next_tx_ms = nowMs + 20; // Response follows 20 ms later
+            } else if (gen_step == 1) {
+                // Emit response (01 03 02 12 34 B5 33)
+                uint8_t buf[16];
+                size_t len = modbus_build_gen_response(buf, sizeof(buf));
+                FaultAppliedReport rep;
+                memset(&rep, 0, sizeof(rep));
+                sendResponse(buf, len, rep, "GEN RSP");
+                if (gen_cycle_counter % 5 == 0) {
+                    // Every 5th cycle, emit an extra frame with bad CRC 20 ms later
+                    gen_step = 2;
+                    gen_next_tx_ms = nowMs + 20;
+                } else {
+                    gen_step = 0;
+                    gen_cycle_counter++;
+                    gen_cycle_start_ms += gen_period_ms;
+                    if ((int32_t)(nowMs - gen_cycle_start_ms) >= 0) {
+                        gen_cycle_start_ms = nowMs + gen_period_ms;
+                    }
+                    gen_next_tx_ms = gen_cycle_start_ms;
+                }
+            } else if (gen_step == 2) {
+                // Emit bad CRC frame (01 03 02 12 34 DE AD)
+                uint8_t buf[16];
+                size_t len = modbus_build_gen_bad_crc(buf, sizeof(buf));
+                FaultAppliedReport rep;
+                memset(&rep, 0, sizeof(rep));
+                rep.bad_crc = true;
+                sendResponse(buf, len, rep, "GEN BAD_CRC");
+                gen_step = 0;
+                gen_cycle_counter++;
+                gen_cycle_start_ms += gen_period_ms;
+                if ((int32_t)(nowMs - gen_cycle_start_ms) >= 0) {
+                    gen_cycle_start_ms = nowMs + gen_period_ms;
+                }
+                gen_next_tx_ms = gen_cycle_start_ms;
             }
         }
     }
@@ -332,38 +395,43 @@ static void printHelp() {
     Serial.println("  chatter polite <ms>        Send unsolicited frame every <ms> (waits for bus idle)");
     Serial.println("  chatter rude <ms>          Send unsolicited frame every <ms> (provokes collisions)");
     Serial.println("  chatter off                Disable chatter");
-    Serial.println("  reset                      Clear all active faults and reset statistics\r\n");
+    Serial.println("\r\n=== Traffic Generator Commands ===");
+    Serial.println("  gen on <period_ms>         Start traffic generator (REQ, +20ms RSP, every 5th +20ms BAD_CRC)");
+    Serial.println("  gen off                    Stop traffic generator");
+    Serial.println("  reset                      Clear all active faults, stop generator, reset statistics\r\n");
 }
 
 static void printStatus() {
     Serial.println("\r\n--- Status ---");
-    Serial.printf("Slave Address:   %u\r\n", slaveAddress);
+    Serial.printf("Slave Address:   %u\r\n", (unsigned)slaveAddress);
     Serial.printf("Line Settings:   %u baud, 8%c%d (t1.5=%u us, t3.5=%u us)\r\n",
-                  currentBaud, currentParity, currentStopBits, t15_us, t35_us);
+                  (unsigned)currentBaud, currentParity, currentStopBits, (unsigned)t15_us, (unsigned)t35_us);
     Serial.printf("Hardware Pins:   RX=GPIO%d, TX=GPIO%d, EN=GPIO%d\r\n", PIN_RX, PIN_TX, PIN_EN);
-    Serial.printf("Frames Received: %u\r\n", dataModel.stats.rx_frames);
-    Serial.printf("Frames Sent:     %u\r\n", dataModel.stats.tx_frames);
-    Serial.printf("Bad CRC Dropped: %u\r\n", dataModel.stats.bad_crc_count);
-    Serial.printf("Broadcasts Seen: %u\r\n", dataModel.stats.broadcast_count);
-    Serial.printf("Exceptions Sent: %u\r\n", dataModel.stats.exception_count);
+    Serial.printf("Frames Received: %u\r\n", (unsigned)dataModel.stats.rx_frames);
+    Serial.printf("Frames Sent:     %u\r\n", (unsigned)dataModel.stats.tx_frames);
+    Serial.printf("Bad CRC Dropped: %u\r\n", (unsigned)dataModel.stats.bad_crc_count);
+    Serial.printf("Broadcasts Seen: %u\r\n", (unsigned)dataModel.stats.broadcast_count);
+    Serial.printf("Exceptions Sent: %u\r\n", (unsigned)dataModel.stats.exception_count);
 
     Serial.println("\r\n--- Active Faults ---");
     if (faults.delay_ms > 0)
-        Serial.printf("  DELAY:   %u ms (%s)\r\n", faults.delay_ms, faults.delay_once ? "once" : "persistent");
+        Serial.printf("  DELAY:   %u ms (%s)\r\n", (unsigned)faults.delay_ms, faults.delay_once ? "once" : "persistent");
     if (faults.gap_byte_idx >= 0)
         Serial.printf("  GAP:     after byte %d, pause %u ms (%s)\r\n",
-                      faults.gap_byte_idx, faults.gap_ms, faults.gap_once ? "once" : "persistent");
+                      faults.gap_byte_idx, (unsigned)faults.gap_ms, faults.gap_once ? "once" : "persistent");
     if (faults.bad_crc)
         Serial.printf("  BAD_CRC: active (%s)\r\n", faults.bad_crc_once ? "once" : "persistent");
     if (faults.silent)
         Serial.printf("  SILENT:  active (%s)\r\n", faults.silent_once ? "once" : "persistent");
     if (faults.force_exception > 0)
         Serial.printf("  FORCED_EXC: code %u (%s)\r\n",
-                      faults.force_exception, faults.exc_once ? "once" : "persistent");
+                      (unsigned)faults.force_exception, faults.exc_once ? "once" : "persistent");
     if (faults.chatter_mode != CHATTER_OFF)
         Serial.printf("  CHATTER: %s every %u ms\r\n",
-                      faults.chatter_mode == CHATTER_POLITE ? "POLITE" : "RUDE", faults.chatter_period_ms);
-    if (faults.get_active_mask() == 0)
+                      faults.chatter_mode == CHATTER_POLITE ? "POLITE" : "RUDE", (unsigned)faults.chatter_period_ms);
+    if (gen_enabled)
+        Serial.printf("  GENERATOR: active (period %u ms, cycle %u)\r\n", (unsigned)gen_period_ms, (unsigned)gen_cycle_counter);
+    if (faults.get_active_mask() == 0 && !gen_enabled)
         Serial.println("  None (normal slave operation)");
     Serial.println();
 }
@@ -379,7 +447,8 @@ static void executeCommand(char *cmd) {
     } else if (!strcasecmp(token, "reset")) {
         faults.reset();
         dataModel.reset();
-        Serial.println("OK: All faults cleared and statistics reset.");
+        gen_enabled = false;
+        Serial.println("OK: All faults cleared, generator stopped and statistics reset.");
     } else if (!strcasecmp(token, "addr")) {
         char *arg = strtok(NULL, " ");
         if (arg) {
@@ -389,7 +458,7 @@ static void executeCommand(char *cmd) {
                 prefs.begin("rtuslave", false);
                 prefs.putUChar("addr", slaveAddress);
                 prefs.end();
-                Serial.printf("OK: Slave address set to %u (saved to NVS).\r\n", slaveAddress);
+                Serial.printf("OK: Slave address set to %u (saved to NVS).\r\n", (unsigned)slaveAddress);
             } else {
                 Serial.println("ERROR: Address must be 1..247.");
             }
@@ -415,7 +484,7 @@ static void executeCommand(char *cmd) {
             faults.delay_ms = (uint32_t)strtoul(msStr, NULL, 10);
             faults.delay_once = (onceStr && !strcasecmp(onceStr, "once"));
             Serial.printf("OK: Response delay set to %u ms (%s).\r\n",
-                          faults.delay_ms, faults.delay_once ? "once" : "persistent");
+                          (unsigned)faults.delay_ms, faults.delay_once ? "once" : "persistent");
         } else {
             faults.delay_ms = 0;
             Serial.println("OK: Response delay disabled.");
@@ -429,7 +498,7 @@ static void executeCommand(char *cmd) {
             faults.gap_ms = (uint32_t)strtoul(msStr, NULL, 10);
             faults.gap_once = (onceStr && !strcasecmp(onceStr, "once"));
             Serial.printf("OK: Gap violation set after byte %d for %u ms (%s).\r\n",
-                          faults.gap_byte_idx, faults.gap_ms, faults.gap_once ? "once" : "persistent");
+                          faults.gap_byte_idx, (unsigned)faults.gap_ms, faults.gap_once ? "once" : "persistent");
         } else {
             faults.gap_byte_idx = -1;
             faults.gap_ms = 0;
@@ -470,7 +539,7 @@ static void executeCommand(char *cmd) {
             faults.force_exception = (uint8_t)atoi(codeStr);
             faults.exc_once = (onceStr && !strcasecmp(onceStr, "once"));
             Serial.printf("OK: Forced exception code %u (%s).\r\n",
-                          faults.force_exception, faults.exc_once ? "once" : "persistent");
+                          (unsigned)faults.force_exception, faults.exc_once ? "once" : "persistent");
         } else {
             faults.force_exception = 0;
             Serial.println("OK: Forced exception disabled.");
@@ -487,17 +556,39 @@ static void executeCommand(char *cmd) {
                 faults.chatter_mode = CHATTER_POLITE;
                 faults.chatter_period_ms = p;
                 faults.last_chatter_ms = millis();
-                Serial.printf("OK: Polite chatter enabled every %u ms.\r\n", p);
+                Serial.printf("OK: Polite chatter enabled every %u ms.\r\n", (unsigned)p);
             } else if (!strcasecmp(modeStr, "rude")) {
                 faults.chatter_mode = CHATTER_RUDE;
                 faults.chatter_period_ms = p;
                 faults.last_chatter_ms = millis();
-                Serial.printf("OK: Rude chatter enabled every %u ms (provokes collisions).\r\n", p);
+                Serial.printf("OK: Rude chatter enabled every %u ms (provokes collisions).\r\n", (unsigned)p);
             } else {
                 Serial.println("Usage: chatter polite <ms> | chatter rude <ms> | chatter off");
             }
         } else {
             Serial.println("Usage: chatter polite <ms> | chatter rude <ms> | chatter off");
+        }
+    } else if (!strcasecmp(token, "gen")) {
+        char *subCmd = strtok(NULL, " ");
+        if (subCmd && !strcasecmp(subCmd, "on")) {
+            char *pStr = strtok(NULL, " ");
+            uint32_t p = 1000;
+            if (pStr) {
+                p = (uint32_t)strtoul(pStr, NULL, 10);
+                if (p < 50) p = 50;
+            }
+            gen_enabled = true;
+            gen_period_ms = p;
+            gen_cycle_counter = 1;
+            gen_step = 0;
+            gen_cycle_start_ms = millis();
+            gen_next_tx_ms = gen_cycle_start_ms;
+            Serial.printf("OK: Traffic generator enabled (period=%u ms, cycle 1 starts now).\r\n", (unsigned)p);
+        } else if (subCmd && !strcasecmp(subCmd, "off")) {
+            gen_enabled = false;
+            Serial.println("OK: Traffic generator disabled.");
+        } else {
+            Serial.println("Usage: gen on <period_ms> | gen off");
         }
     } else {
         Serial.printf("Unknown command: '%s'. Type 'help' for command list.\r\n", token);

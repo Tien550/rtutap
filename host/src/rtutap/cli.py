@@ -4,7 +4,8 @@ import argparse
 from pathlib import Path
 import sys
 import time
-from typing import Sequence
+from typing import Any, Sequence
+import serial
 from rtutap.cobs import CobsParser, PacketType
 from rtutap.crc import check_crc
 from rtutap.events import EventDecoder
@@ -12,6 +13,7 @@ from rtutap.export import CsvExporter, JsonlExporter
 from rtutap.frame import Direction, FrameAssembler, ModbusFrame
 from rtutap.modbus import build_request, decode_pdu
 from rtutap.text_decoder import TextDecoder
+from rtutap.transport import Transport
 from rtutap.transport.file import FileTransport
 from rtutap.transport.serial import SerialTransport
 
@@ -45,6 +47,117 @@ def print_table_header() -> None:
     print("-" * 105)
 
 
+def find_port(desired_port: str | None = None) -> str | None:
+    """Find a serial port by name or locate RTUtap device by VID:PID / description."""
+    if not desired_port:
+        desired_port = ""
+
+    if "://" in desired_port:
+        return desired_port
+
+    import serial.tools.list_ports
+
+    try:
+        ports = list(serial.tools.list_ports.comports())
+    except Exception:
+        ports = []
+
+    if not ports:
+        return desired_port if desired_port else None
+
+    # 1. Exact match on device name (case-insensitive)
+    if desired_port:
+        d_upper = desired_port.upper()
+        for p in ports:
+            if getattr(p, "device", "").upper() == d_upper:
+                return p.device
+
+    # 2. Check for RTUtap USB CDC (0xCAFE:0x4001)
+    for p in ports:
+        if getattr(p, "vid", None) == 0xCAFE and getattr(p, "pid", None) == 0x4001:
+            return p.device
+
+    # A port that was NAMED but does not exist falls back to the RTUtap USB device only (the COM number follows the device, so it can change after a replug);
+    # never to the DAP-Link or any other port: `send` on the wrong port would put a frame on a bus nobody asked for (review 2026-10-26).
+    if desired_port:
+        return desired_port
+
+    # 3. No port given: DAP-Link UART0 (0xCAFE:0x1001), then a description containing RTUtap
+    for p in ports:
+        if getattr(p, "vid", None) == 0xCAFE and getattr(p, "pid", None) == 0x1001:
+            return p.device
+    for p in ports:
+        if "RTUTAP" in (getattr(p, "description", None) or "").upper():
+            return p.device
+
+    return desired_port if desired_port else None
+
+
+def send_bus_cfg(
+    transport: Any,
+    baud: int,
+    parity: str = "E",
+    stop: int = 1,
+    timeout: float = 1.0,
+) -> tuple[bool, str]:
+    """Send @CFG <baud> <N|E|O> <1|2> to firmware and wait for CFG OK / CFG ERR reply."""
+    cmd = f"@CFG {baud} {parity.upper()} {stop}\n"
+    transport.write(cmd.encode("ascii"))
+    transport.flush()
+
+    t_deadline = time.perf_counter() + timeout
+    while time.perf_counter() < t_deadline:
+        line = transport.readline()
+        if not line:
+            continue
+        line_clean = line.strip()
+        if line_clean.startswith("CFG OK"):
+            return True, line_clean
+        if line_clean.startswith("CFG ERR"):
+            return False, line_clean
+
+    return False, f"CFG ERR: No response from firmware to '@CFG {baud} {parity} {stop}' within {timeout:.1f}s"
+
+
+# ---- Subcommand: ports ------------------------------------------------------
+
+
+def cmd_ports(args: argparse.Namespace) -> int:
+    import serial.tools.list_ports
+
+    ports = list(serial.tools.list_ports.comports())
+    if not ports:
+        print("No serial ports found.")
+        return 0
+
+    ports.sort(key=lambda p: getattr(p, "device", ""))
+
+    print(f"{'Port':<8} {'VID:PID':<10} {'Serial Number':<34} {'Description':<38} {'Match'}")
+    print("-" * 105)
+
+    for p in ports:
+        device = getattr(p, "device", "-")
+        vid = getattr(p, "vid", None)
+        pid = getattr(p, "pid", None)
+        vid_pid = f"{vid:04X}:{pid:04X}" if (vid is not None and pid is not None) else "-"
+        serial_no = getattr(p, "serial_number", None) or "-"
+        desc = getattr(p, "description", None) or "-"
+
+        match_str = ""
+        if vid == 0xCAFE and pid == 0x4001:
+            match_str = "<- RTUtap (USB CDC)"
+        elif vid == 0xCAFE and pid == 0x1001:
+            match_str = "<- DAP-Link (UART0)"
+        elif "RTUTAP" in desc.upper():
+            match_str = "<- RTUtap"
+        elif "CMSIS-DAP" in desc.upper() or "DAPLINK" in desc.upper():
+            match_str = "<- DAP-Link"
+
+        print(f"{device:<8} {vid_pid:<10} {serial_no:<34} {desc:<38} {match_str}")
+
+    return 0
+
+
 # ---- Subcommand: sniff ------------------------------------------------------
 
 
@@ -56,50 +169,84 @@ def cmd_sniff(args: argparse.Namespace) -> int:
     print("Press Ctrl+C to stop.\n")
     print_table_header()
 
-    transport = SerialTransport(port=args.port, baudrate=args.baud, timeout=0.1)
+    target_port = find_port(args.port) or args.port
+    transport = SerialTransport(port=target_port, baudrate=args.baud, timeout=0.1)
 
     try:
         transport.open()
-        if args.format == "text":
-            decoder = TextDecoder()
-            while True:
-                line = transport.readline()
-                if not line:
-                    continue
-                parsed = decoder.parse_line(line)
-                if parsed.kind == "frame" and parsed.frame:
-                    print_frame_row(parsed.frame)
-                    if csv_exp:
-                        csv_exp.write_frame(parsed.frame)
-                    if jsonl_exp:
-                        jsonl_exp.write_frame(parsed.frame)
-                elif parsed.kind == "warn":
-                    ts_str = f"[{parsed.timestamp_s:12.6f}] " if parsed.timestamp_s is not None else ""
-                    print(f"{ts_str}WARN: {parsed.data.get('message', parsed.raw)}")
-                elif parsed.kind == "tx_done":
-                    ts_str = f"[{parsed.timestamp_s:12.6f}] " if parsed.timestamp_s is not None else ""
-                    flags = ",".join(parsed.data.get("flags", [])) or "none"
-                    print(f"{ts_str}TX_DONE: bytes={parsed.data.get('bytes')} flags={flags}")
-        else:
-            # Events mode (COBS binary / 8-byte LE event words)
-            cobs_parser = CobsParser()
-            ev_decoder = EventDecoder()
-            assembler = FrameAssembler()
+        if getattr(args, "bus_baud", None):
+            ok, reply = send_bus_cfg(transport, args.bus_baud, args.bus_parity, args.bus_stop)
+            print(f"Bus configuration: {reply}")
+            if not ok:
+                return 1
+    except (serial.SerialException, OSError) as e:
+        print(f"Error opening port {target_port}: {e}", file=sys.stderr)
+        return 1
 
-            while True:
-                chunk = transport.read(64)
-                if not chunk:
-                    continue
-                for pkt_type, seq, payload in cobs_parser.feed(chunk):
-                    if pkt_type == PacketType.EVENTS:
-                        for ev in ev_decoder.decode_bytes(payload):
-                            for frame in assembler.feed_event(ev):
-                                print_frame_row(frame)
-                                if csv_exp:
-                                    csv_exp.write_frame(frame)
-                                if jsonl_exp:
-                                    jsonl_exp.write_frame(frame)
+    decoder = TextDecoder()
+    cobs_parser = CobsParser()
+    ev_decoder = EventDecoder()
+    assembler = FrameAssembler()
 
+    try:
+        while True:
+            try:
+                if args.format == "text":
+                    line = transport.readline()
+                    if not line:
+                        continue
+                    parsed = decoder.parse_line(line)
+                    if parsed.kind == "frame" and parsed.frame:
+                        print_frame_row(parsed.frame)
+                        if csv_exp:
+                            csv_exp.write_frame(parsed.frame)
+                        if jsonl_exp:
+                            jsonl_exp.write_frame(parsed.frame)
+                    elif parsed.kind == "warn":
+                        ts_str = f"[{parsed.timestamp_s:12.6f}] " if parsed.timestamp_s is not None else ""
+                        print(f"{ts_str}WARN: {parsed.data.get('message', parsed.raw)}")
+                    elif parsed.kind == "tx_done":
+                        ts_str = f"[{parsed.timestamp_s:12.6f}] " if parsed.timestamp_s is not None else ""
+                        flags = ",".join(parsed.data.get("flags", [])) or "none"
+                        print(f"{ts_str}TX_DONE: bytes={parsed.data.get('bytes')} flags={flags}")
+                else:
+                    chunk = transport.read(64)
+                    if not chunk:
+                        continue
+                    for pkt_type, seq, payload in cobs_parser.feed(chunk):
+                        if pkt_type == PacketType.EVENTS:
+                            for ev in ev_decoder.decode_bytes(payload):
+                                for frame in assembler.feed_event(ev):
+                                    print_frame_row(frame)
+                                    if csv_exp:
+                                        csv_exp.write_frame(frame)
+                                    if jsonl_exp:
+                                        jsonl_exp.write_frame(frame)
+
+            except (serial.SerialException, OSError) as err:
+                print(f"\n[DISCONNECTED] Port {transport.port} lost ({err}). Waiting for reconnect...")
+                if csv_exp:
+                    csv_exp.write_gap_marker("DISCONNECTED")
+                if jsonl_exp:
+                    jsonl_exp.write_gap_marker("DISCONNECTED")
+
+                transport.close()
+                # Reconnection polling loop
+                reconnected = False
+                while not reconnected:
+                    time.sleep(0.5)
+                    cand_port = find_port(args.port)
+                    if cand_port:
+                        try:
+                            transport.port = cand_port
+                            transport.open()
+                            print(f"[RECONNECTED] Port {cand_port} restored.")
+                            if getattr(args, "bus_baud", None):
+                                ok, reply = send_bus_cfg(transport, args.bus_baud, args.bus_parity, args.bus_stop)
+                                print(f"Bus configuration: {reply}")
+                            reconnected = True
+                        except (serial.SerialException, OSError):
+                            continue
     except KeyboardInterrupt:
         print("\nSniff stopped by user.")
     finally:
@@ -136,23 +283,43 @@ def cmd_send(args: argparse.Namespace) -> int:
     # Give a slight margin for serial driver jitter (min 2 ms)
     inter_char_timeout = max(t35_s * 1.5, 0.002)
 
+    target_port = find_port(args.port) or args.port
     transport = SerialTransport(
-        port=args.port,
+        port=target_port,
         baudrate=args.baud,
         parity=args.parity,
         stopbits=args.stopbits,
         timeout=inter_char_timeout,
     )
 
+    t_start = time.perf_counter()
+    while True:
+        try:
+            cand = find_port(args.port) or args.port
+            transport.port = cand
+            transport.open()
+            break
+        except (serial.SerialException, OSError) as e:
+            if time.perf_counter() - t_start > args.timeout:
+                print(f"Error opening port {target_port}: {e}", file=sys.stderr)
+                return 1
+            time.sleep(0.2)
+
     try:
-        transport.open()
         # Flush any stale input
-        while transport.read(256):
+        try:
+            while transport.read(256):
+                pass
+        except (serial.SerialException, OSError):
             pass
 
         t_send = time.perf_counter()
-        transport.write(req_frame)
-        transport.flush()
+        try:
+            transport.write(req_frame)
+            transport.flush()
+        except (serial.SerialException, OSError) as e:
+            print(f"Communication error on {transport.port}: {e}", file=sys.stderr)
+            return 1
 
         # Wait for first response byte up to args.timeout
         t_deadline = t_send + args.timeout
@@ -160,7 +327,11 @@ def cmd_send(args: argparse.Namespace) -> int:
         first_byte_time = None
 
         while time.perf_counter() < t_deadline:
-            b = transport.read(1)
+            try:
+                b = transport.read(1)
+            except (serial.SerialException, OSError) as e:
+                print(f"Communication error during read: {e}", file=sys.stderr)
+                return 1
             if b:
                 first_byte_time = time.perf_counter()
                 rsp_buf.extend(b)
@@ -172,7 +343,11 @@ def cmd_send(args: argparse.Namespace) -> int:
 
         # Read remainder of frame until silence >= t3.5
         while True:
-            chunk = transport.read(64)
+            try:
+                chunk = transport.read(64)
+            except (serial.SerialException, OSError) as e:
+                print(f"Communication error during frame reception: {e}", file=sys.stderr)
+                return 1
             if not chunk:
                 # Silence timeout hit -> end of frame
                 break
@@ -213,109 +388,86 @@ def cmd_send(args: argparse.Namespace) -> int:
 
 def cmd_replay(args: argparse.Namespace) -> int:
     path = Path(args.file)
-    if not path.exists():
-        print(f"Error: file not found: {path}", file=sys.stderr)
+    if not path.is_file():
+        print(f"Error: File not found: {args.file}", file=sys.stderr)
         return 1
 
-    csv_exp = CsvExporter(args.csv) if args.csv else None
-    jsonl_exp = JsonlExporter(args.jsonl) if args.jsonl else None
-
-    # Detect format if auto
     fmt = args.format
     if fmt == "auto":
-        lines = path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
-        fmt = "events"
-        for line in lines:
-            s = line.strip()
-            if not s or s.startswith("#"):
-                continue
-            if (
-                s.startswith("[")
-                or s.startswith("==")
-                or s.startswith("STATUS")
-                or s.startswith("RTUtap")
-                or "len=" in s
-            ):
+        # Auto-detect: if starts with '#' or '[' it's text; if binary or contains 0x00 it's events
+        try:
+            with open(path, "rb") as f:
+                head = f.read(4096)
+            # Find first non-empty, non-comment line
+            non_empty = [line.strip() for line in head.split(b"\n") if line.strip() and not line.strip().startswith(b"#")]
+            first_sig = non_empty[0] if non_empty else b""
+            if first_sig.startswith(b"[") or b"len=" in head or b"INFO" in head or b"RTUtap" in head:
                 fmt = "text"
-                break
-            if len(s) == 16:
-                try:
-                    int(s, 16)
-                    fmt = "events"
-                    break
-                except ValueError:
-                    pass
+            else:
+                fmt = "events"
+        except Exception:
+            fmt = "text"
 
     print(f"Replaying {path.name} (detected format: {fmt})...\n")
     print_table_header()
 
-    frame_count = 0
-    bad_crc_count = 0
-    req_count = 0
-    rsp_count = 0
+    csv_exp = CsvExporter(args.csv) if args.csv else None
+    jsonl_exp = JsonlExporter(args.jsonl) if args.jsonl else None
 
-    if fmt == "text":
-        decoder = TextDecoder()
-        lines = path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
-        for line in lines:
-            parsed = decoder.parse_line(line)
-            if parsed.kind == "frame" and parsed.frame:
-                frame_count += 1
-                if not parsed.frame.crc_ok:
-                    bad_crc_count += 1
-                if parsed.frame.response_time_us is not None or parsed.frame.direction == Direction.RSP:
-                    rsp_count += 1
-                else:
-                    req_count += 1
+    count = 0
+    transport = FileTransport(str(path))
+    transport.open()
 
-                print_frame_row(parsed.frame)
-                if csv_exp:
-                    csv_exp.write_frame(parsed.frame)
-                if jsonl_exp:
-                    jsonl_exp.write_frame(parsed.frame)
-            elif parsed.kind == "warn":
-                ts_str = f"[{parsed.timestamp_s:12.6f}] " if parsed.timestamp_s is not None else ""
-                print(f"{ts_str}WARN: {parsed.data.get('message', parsed.raw)}")
-            elif parsed.kind == "tx_done":
-                ts_str = f"[{parsed.timestamp_s:12.6f}] " if parsed.timestamp_s is not None else ""
-                flags = ",".join(parsed.data.get("flags", [])) or "none"
-                print(f"{ts_str}TX_DONE: bytes={parsed.data.get('bytes')} flags={flags}")
+    try:
+        if fmt == "text":
+            decoder = TextDecoder()
+            while True:
+                line = transport.readline()
+                if not line:
+                    break
+                parsed = decoder.parse_line(line)
+                if parsed.kind == "frame" and parsed.frame:
+                    print_frame_row(parsed.frame)
+                    count += 1
+                    if csv_exp:
+                        csv_exp.write_frame(parsed.frame)
+                    if jsonl_exp:
+                        jsonl_exp.write_frame(parsed.frame)
+                elif parsed.kind == "warn":
+                    ts_str = f"[{parsed.timestamp_s:12.6f}] " if parsed.timestamp_s is not None else ""
+                    print(f"{ts_str}WARN: {parsed.data.get('message', parsed.raw)}")
+                elif parsed.kind == "tx_done":
+                    ts_str = f"[{parsed.timestamp_s:12.6f}] " if parsed.timestamp_s is not None else ""
+                    flags = ",".join(parsed.data.get("flags", [])) or "none"
+                    print(f"{ts_str}TX_DONE: bytes={parsed.data.get('bytes')} flags={flags}")
+        else:
+            # Events mode
+            cobs_parser = CobsParser()
+            ev_decoder = EventDecoder()
+            assembler = FrameAssembler()
 
-    else:
-        # Hex events file or binary dump
-        ev_decoder = EventDecoder()
-        assembler = FrameAssembler()
-        lines = path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
-        for ev in ev_decoder.decode_hex_lines(lines):
-            for frame in assembler.feed_event(ev):
-                frame_count += 1
-                if not frame.crc_ok:
-                    bad_crc_count += 1
-                if frame.response_time_us is not None or frame.direction == Direction.RSP:
-                    rsp_count += 1
-                else:
-                    req_count += 1
+            while True:
+                chunk = transport.read(64)
+                if not chunk:
+                    break
+                for pkt_type, seq, payload in cobs_parser.feed(chunk):
+                    if pkt_type == PacketType.EVENTS:
+                        for ev in ev_decoder.decode_bytes(payload):
+                            for frame in assembler.feed_event(ev):
+                                print_frame_row(frame)
+                                count += 1
+                                if csv_exp:
+                                    csv_exp.write_frame(frame)
+                                if jsonl_exp:
+                                    jsonl_exp.write_frame(frame)
+    finally:
+        transport.close()
+        if csv_exp:
+            csv_exp.close()
+        if jsonl_exp:
+            jsonl_exp.close()
 
-                print_frame_row(frame)
-                if csv_exp:
-                    csv_exp.write_frame(frame)
-                if jsonl_exp:
-                    jsonl_exp.write_frame(frame)
-
-    if csv_exp:
-        csv_exp.close()
-    if jsonl_exp:
-        jsonl_exp.close()
-
-    print("\n" + "=" * 50)
-    print(
-        f"Replay complete: {frame_count} frames ({req_count} requests, {rsp_count} responses, {bad_crc_count} bad CRC)"
-    )
-    if args.csv:
-        print(f"Exported CSV: {args.csv}")
-    if args.jsonl:
-        print(f"Exported JSONL: {args.jsonl}")
-
+    print(f"\nReplay complete: {count} frames processed.")
     return 0
 
 
@@ -329,6 +481,10 @@ def create_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
+    # Subcommand: ports
+    p_ports = sub.add_parser("ports", help="List serial ports and detect RTUtap devices")
+    p_ports.set_defaults(func=cmd_ports)
+
     # Subcommand: sniff
     p_sniff = sub.add_parser("sniff", help="Sniff live Modbus traffic from device")
     p_sniff.add_argument("--port", required=True, help="Serial port (e.g. COM17, /dev/ttyUSB0, loop://)")
@@ -339,6 +495,9 @@ def create_parser() -> argparse.ArgumentParser:
         default="text",
         help="Input format: 'text' (firmware console) or 'events' (COBS binary)",
     )
+    p_sniff.add_argument("--bus-baud", type=int, help="Configure bus baud rate via @CFG command (e.g. 9600, 19200)")
+    p_sniff.add_argument("--bus-parity", choices=["N", "E", "O"], default="E", help="Bus parity for @CFG (default: E)")
+    p_sniff.add_argument("--bus-stop", type=int, choices=[1, 2], default=1, help="Bus stop bits for @CFG (default: 1)")
     p_sniff.add_argument("--csv", help="Export frames to CSV file")
     p_sniff.add_argument("--jsonl", help="Export frames to JSON Lines file")
     p_sniff.set_defaults(func=cmd_sniff)
