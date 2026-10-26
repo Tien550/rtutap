@@ -19,5 +19,5 @@ The project's own files are MIT-licensed (`LICENSE`). The files below come from 
 ## Before the first public push
 
 - [ ] Owner decision: confirm the copyright holder line in `LICENSE` ("Tri", year 2026).
-- [ ] Review the vendor's own terms for `ahb2apb.v` and the TinyUSB package as shipped by AGM (or replace `ahb2apb.v` by an own bridge).
-- [ ] pid.codes PID before the VID/PID changes (`docs/pre_push_checklist.md`).
+- [ ] Review the vendor's own terms for `ahb2apb.v` and the TinyUSB package as shipped by AGM (or replace `ahb2apb.v` by an own bridge): evidence, options and a draft question to the vendor in [docs/vendor_licence_question.md](docs/vendor_licence_question.md); on hold by the owner's decision.
+- [ ] pid.codes PID before the repository goes public / the firmware is given to others: drafted in [docs/pid_codes_request.md](docs/pid_codes_request.md), not submitted.

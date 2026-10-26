@@ -36,8 +36,13 @@ the user pushes (and again when something in it changes).
 
 ## USB identity (before any push / release of the USB firmware)
 
-- [ ] **Request a PID under VID 0x1209 from pid.codes** (open-source hardware / firmware: public repository with a licence, one pull request to the pid.codes repository), record the allocated PID in `docs/usb1_feasibility.md` and in the USB descriptor (docs/phase7c_usb_plan.md §4). Until then the firmware uses the SDK test VID/PID 0xCAFE:0x4001 and must not be given to third parties.
+- [ ] **Request a PID under VID 0x1209 from pid.codes** -- the request is drafted in [pid_codes_request.md](pid_codes_request.md) (requirements, the two files of the pull request, the places to change afterwards); it needs a PUBLIC repository, so it is **not due for the first push of a private repository**, only before the repository is made public or the firmware is handed to third parties.
 - [ ] USB serial string = the flash unique ID (or the documented fallback); product / manufacturer strings final.
+
+## Licences
+
+- [x] `LICENSE` (MIT), `THIRD_PARTY.md`, `LICENSES/`, Apache-2.0 notice on `ahb2apb.v`.
+- [ ] Open, on hold (owner, 2026-10-26): confirm the copyright holder line, and the vendor's terms for the example files (evidence and options: [vendor_licence_question.md](vendor_licence_question.md)).
 
 ## Open items to re-check
 
