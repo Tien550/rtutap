@@ -25,10 +25,20 @@ env:
   OSS_CAD_ASSET: "oss-cad-suite-linux-x64-20261023.tgz"
 
 jobs:
+  # `rtl` runs as two parallel matrix jobs (lint + SAT proofs, reduced tests): the wall time is the longer of the two instead of their sum.
+  # Measured: one job doing both took 13m47s with the CAD suite cached (run #6) and 18m31s (run #5), see docs/ci.md.
   rtl:
-    name: RTL lint + proofs + reduced tests
+    name: RTL ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: lint + SAT proofs
+            run: make lint
+          - name: reduced tests
+            run: make test-ci JOBS=2
     steps:
       - uses: actions/checkout@v4
 
@@ -60,10 +70,8 @@ jobs:
           python -m venv "$HOME/.venvs/rtutap"
           "$HOME/.venvs/rtutap/bin/pip" install -r requirements-ci.txt
       - run: bash scripts/check_toolchain.sh --ci
-      - name: Lint (Verilator -Wall on every module) and SAT proofs (make prove-de)
-        run: make lint
-      - name: Reduced RTL test subset (make test-ci, see docs/ci.md)
-        run: make test-ci JOBS=2
+      - name: ${{ matrix.name }}  (lint = Verilator -Wall on every module + the SAT proofs of make prove-de; tests = make test-ci, see docs/ci.md)
+        run: ${{ matrix.run }}
 
   host:
     name: Host tool pytest

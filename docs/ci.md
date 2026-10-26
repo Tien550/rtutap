@@ -7,8 +7,8 @@
 | Job | Step | What it checks | Local equivalent |
 |---|---|---|---|
 | `rtl` | `scripts/check_toolchain.sh --ci` | tool minimums: Icarus 12.0, Verilator 5.032, Yosys 0.52, cocotb 2.0, pytest 8.0, xdist 3.0 | `make check` |
-| `rtl` | `make lint` | `verilator --lint-only -Wall` on every RTL module, the self-test DUT and the AG32 wrapper with the vendor bridge; then the **SAT proofs** (`make prove-de`: DE pin 0 and TXD pin 1 outside ADAPTER, and the mode update rule) | `make lint` |
-| `rtl` | `make test-ci` | a **reduced RTL test subset** (below) | `make test` (superset) |
+| `rtl` (matrix job "lint + SAT proofs") | `make lint` | `verilator --lint-only -Wall` on every RTL module, the self-test DUT and the AG32 wrapper with the vendor bridge; then the **SAT proofs** (`make prove-de`: DE pin 0 and TXD pin 1 outside ADAPTER, and the mode update rule) | `make lint` |
+| `rtl` (matrix job "reduced tests") | `make test-ci` | a **reduced RTL test subset** (below) | `make test` (superset) |
 | `host` | `make test-host` | host tool pytest (`host/tests`, 56 tests: decoders, CRC, COBS, pairing, CLI, reconnect with a fake transport, analyze, simulator) | `make test-host` |
 
 ### The reduced RTL subset (`make test-ci`, defined in `tb/conftest.py`: `CI_WHOLE_DIRS`, `CI_CELLS`)
@@ -41,3 +41,11 @@ If a CI step is red, the log's step timings show whether it is the download, the
 
 ## First red run and its cause (2026-10-26)
 The `rtl` job passed; the `host` job failed in 4 s at `make test-host`. Reproduced locally (clean checkout of the pushed commit, a venv with only `requirements-ci.txt`, one CPU shared with two busy loops): the host tests are **flaky under CPU load**, about 4 % of the runs, in the new `tests/test_sim.py` (`test_device_simulator_protocol`, `test_end_to_end_sniff`). Cause: the device simulator pushed its banner / initial frame lines the instant the TCP connection was accepted, while pyserial's `Serial.open()` was still finishing; `open()` ends by draining the input buffer, so the data was discarded. Fixes: the simulator waits `connect_delay_s` (0.25 s, like the firmware's banner delay) before its first bytes; the tests wait for data with a deadline instead of reading once, and the sniff test stops the CLI when its output shows the last simulated line instead of after a fixed time. After the fix: 0 failures in 60 runs under the same load.
+
+## Run times seen on GitHub (private repository, 2-core runner)
+| Run | Commit | `rtl` job | `host` job | Note |
+|---|---|---|---|---|
+| #4 | `6068a29` | about 12 min (green) | red after 4 s | first run of the fast gate; host tests flaky (fixed in #5) |
+| #5 | `03ac789` | 18 min 31 s | 13 s | green |
+| #6 | `ab0f2e7` | 13 min 47 s | 16 s | green, total 13 min 51 s |
+The old workflow (no xdist, no timeouts) needed 31 to 45 minutes and was cancelled. Since run #7 the `rtl` job is split into two parallel matrix jobs (lint + SAT proofs, reduced tests), each with the 20-minute limit, so that the wall time is the longer of the two; the CAD suite setup is paid by both (cached after the first run). The split keeps every test of the subset.
