@@ -97,3 +97,4 @@ platform/ag32/rtutap_sniff/logic/*
 !platform/ag32/rtutap_sniff/logic/rtutap_platform_ip.v
 !platform/ag32/rtutap_sniff/logic/ahb2apb.v
 !platform/ag32/rtutap_sniff/logic/rtutap_sniff.asf
+tools/esp32_modbus_slave/test/test_modbus_core
