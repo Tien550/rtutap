@@ -3,7 +3,7 @@
 Written 2026-10-26. **Plan only: no RTL, firmware or board change has been made for it.** It touches bus safety (ADAPTER framing, DE/TX path), the firmware behaviour and the link to the host tool, so it needs the owner's approval
 (CLAUDE.md "plan approval"). Basis: [usb1_feasibility.md](usb1_feasibility.md) (measured: USB1 = PIN_32/33, `usbser` COM19, VID_CAFE&PID_4001, full speed, 0 LUT/FF/BRAM,
 150-286 kB/s with 64-byte FIFOs, USB1 VBUS powers the board), [phase7b_plan.md](phase7b_plan.md) (current firmware), [host_protocol.md](host_protocol.md) (host side).
-Paths: `T` = `D:\TT\AgRV_pio\packages\framework-agrv_tinyusb`, `S` = `D:\TT\AgRV_pio\packages\framework-agrv_sdk\src`. Tags **[V]** read/measured, **[I]** inferred, **[U]** unknown.
+Paths: `T` = `<path-to-AgRV_pio-sdk>\packages\framework-agrv_tinyusb`, `S` = `<path-to-AgRV_pio-sdk>\packages\framework-agrv_sdk\src`. Tags **[V]** read/measured, **[I]** inferred, **[U]** unknown.
 
 **Target design.** USB1 CDC = the RTUtap data port: SNIFF text monitor, ADAPTER raw bytes, later the COBS event stream. UART0 / COM17 = debug log only. The board must work with **only a USB-C cable** (no DAP-Link).
 Flashing and debugging stay on the DAP-Link.

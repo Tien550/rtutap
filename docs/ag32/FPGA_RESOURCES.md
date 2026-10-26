@@ -1,6 +1,6 @@
 # FPGA resources and limits (user logic)
 
-Paths relative to `D:\TT\AgRV_pio`. `L` = `packages/tool-agrv_logic`, `EX` = `platforms/AgRV/examples`. **[V]** read in source, **[I]** inferred, **[U]** unknown.
+Paths relative to `<path-to-AgRV_pio-sdk>`. `L` = `packages/tool-agrv_logic`, `EX` = `platforms/AgRV/examples`. **[V]** read in source, **[I]** inferred, **[U]** unknown.
 
 ## 1. Headline answer — real LUT / FF / RAM budget: not stated in the SDK, **measured in Phase 1 → §1a**
 

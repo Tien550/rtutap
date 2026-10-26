@@ -1,6 +1,6 @@
 # AG32 build, flash and debug flow
 
-Paths are relative to `D:\TT\AgRV_pio` (see [SDK_OVERVIEW.md](SDK_OVERVIEW.md) for abbreviations). **[V]** = read in source, **[I]** = inferred, **[U]** = unknown.
+Paths are relative to `<path-to-AgRV_pio-sdk>` (see [SDK_OVERVIEW.md](SDK_OVERVIEW.md) for abbreviations). **[V]** = read in source, **[I]** = inferred, **[U]** = unknown.
 No command below was executed. They come from the builder scripts and the docs.
 
 ## 1. Project layout PlatformIO expects
@@ -215,9 +215,9 @@ For a **custom-Verilog** project: `pio run -t prelogic`, then compile the genera
 
 ## 8. Trial build record (2026-10-24) — `platform/ag32/trial/ag32_probe`
 
-Project: `D:\TT\Project_AGM\RS485\trial\ag32_probe` (outside the SDK). FPGA IP `probe_ip` = APB register block behind the reference `ahb2apb.v`: `0x60000000 VERSION` (RO, `0x00010000`), `+4 COUNTER` (RO, +1 per `bus_clock`), `+8 SCRATCH` (RW). CPU prints DEVICE_ID, SYSCLK, VERSION, scratch read-back and counter deltas over UART0 (`logger_if = UART0`, 115200). Board id `agrv2k_103` (100 MHz) **as a trial value — real variant not yet confirmed**.
+Project: `<repo>\trial\ag32_probe` (outside the SDK). FPGA IP `probe_ip` = APB register block behind the reference `ahb2apb.v`: `0x60000000 VERSION` (RO, `0x00010000`), `+4 COUNTER` (RO, +1 per `bus_clock`), `+8 SCRATCH` (RW). CPU prints DEVICE_ID, SYSCLK, VERSION, scratch read-back and counter deltas over UART0 (`logger_if = UART0`, 115200). Board id `agrv2k_103` (100 MHz) **as a trial value — real variant not yet confirmed**.
 
-### 8.1 Commands that worked (all exit 0), PlatformIO 6.1.19 from `C:\Users\User\.platformio\penv\Scripts`
+### 8.1 Commands that worked (all exit 0), PlatformIO 6.1.19 from `%USERPROFILE%\.platformio\penv\Scripts`
 
 ```text
 cd platform/ag32/trial/ag32_probe

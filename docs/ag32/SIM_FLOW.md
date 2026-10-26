@@ -1,7 +1,7 @@
 # Simulation flow (WSL Ubuntu) — Phase 0 result
 
 Decision (2026-10-24): **simulation runs in WSL Ubuntu; build/flash stays on native Windows** (`ag32-build-flash` skill).
-Sources, testbenches and git stay in the Windows repo (`D:\TT\Project_AGM\RS485` = `/mnt/d/TT/Project_AGM/RS485`).
+Sources, testbenches and git stay in the Windows repo (`<repo>` = `<repo-in-WSL>`).
 Tags: **[V]** verified, **[I]** inferred, **[U]** unknown.
 
 ## Installed toolchain [V]

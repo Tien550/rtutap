@@ -1,6 +1,6 @@
 # AG32 peripherals — USB CDC, UART, GPIO, interrupts, DMA, clocks
 
-Paths relative to `D:\TT\AgRV_pio`. `S` = `packages/framework-agrv_sdk/src`, `T` = `packages/framework-agrv_tinyusb`, `EX` = `platforms/AgRV/examples`. **[V]** read in source, **[I]** inferred, **[U]** unknown. Signatures were copied from the headers; none was compiled.
+Paths relative to `<path-to-AgRV_pio-sdk>`. `S` = `packages/framework-agrv_sdk/src`, `T` = `packages/framework-agrv_tinyusb`, `EX` = `platforms/AgRV/examples`. **[V]** read in source, **[I]** inferred, **[U]** unknown. Signatures were copied from the headers; none was compiled.
 
 ## 1. USB device CDC (virtual COM port)
 

@@ -1,6 +1,6 @@
 # AG32 SDK examples — index
 
-Root: `D:\TT\AgRV_pio\platforms\AgRV\examples\`. Relevance is for **RTUtap** (RS-485 Modbus-RTU tap: FPGA core + register block + interrupt, USB CDC to PC). "Read" = how deeply I read it during recon (full / partial / listing only). Facts marked **[V]** are from the cited file; descriptions of unread files are **[I]** from file names.
+Root: `<path-to-AgRV_pio-sdk>\platforms\AgRV\examples\`. Relevance is for **RTUtap** (RS-485 Modbus-RTU tap: FPGA core + register block + interrupt, USB CDC to PC). "Read" = how deeply I read it during recon (full / partial / listing only). Facts marked **[V]** are from the cited file; descriptions of unread files are **[I]** from file names.
 
 ## A. FPGA ↔ CPU (most relevant)
 

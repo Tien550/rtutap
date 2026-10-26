@@ -4,7 +4,7 @@ Reconnaissance of the AGM AG32 SDK, read-only. Nothing in the SDK was modified o
 
 **Conventions**
 
-- `SDK` = `D:\TT\AgRV_pio` (WSL: `/mnt/d/TT/AgRV_pio`). Every citation is `path:line` relative to `SDK`.
+- `SDK` = `<path-to-AgRV_pio-sdk>` (WSL: `<sdk-in-WSL>`). Every citation is `path:line` relative to `SDK`.
 - `P` = `platforms/AgRV`, `L` = `packages/tool-agrv_logic`, `S` = `packages/framework-agrv_sdk/src`, `EX` = `platforms/AgRV/examples`.
 - **[V]** verified (read in source). **[I]** inferred (my interpretation). **[U]** UNKNOWN (listed in [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md)).
 - No GBK/GB18030 decoding was needed: every file read decoded as UTF-8/ASCII. English comments only so far.
@@ -26,7 +26,7 @@ Reconnaissance of the AGM AG32 SDK, read-only. Nothing in the SDK was modified o
 | Latest `RELEASE.txt` entry | 1.5.0 (NATIVE flow, `logic_embed`, inline framework dir) | `RELEASE.txt:64-71` [V] |
 | Every `packages/*/package.json` | 1.0.0 (not informative) | e.g. `packages/framework-agrv_sdk/package.json` [V] |
 | PlatformIO Core required by platform | `^5` | `P/platform.json:13-15` [V] |
-| PlatformIO Core **installed on this PC** | 6.1.19 | `C:\Users\User\.platformio\penv\Lib\site-packages\platformio-6.1.19.dist-info` [V, outside SDK] |
+| PlatformIO Core **installed on this PC** | 6.1.19 | `%USERPROFILE%\.platformio\penv\Lib\site-packages\platformio-6.1.19.dist-info` [V, outside SDK] |
 | GCC | 11.1.0 | `packages/toolchain-agrv/lib/gcc/riscv64-unknown-elf/11.1.0` [V] |
 | Clang | 16 | `packages/toolchain-agrv-clang/lib/clang/16` [V] |
 | OpenOCD (bundled) | 0.12.0+dev-04518-g5dace5105-dirty, built 2026-01-30 | string in `packages/tool-agrv_openocd/bin/openocd.exe` (read-only grep) [V] |
@@ -78,7 +78,7 @@ Sizes and file counts were taken at inventory time (SDK total ≈ 1.74 GB).
 - **[V]** `setup.py` (not run): needs Windows admin (`misc.py:34-40`, `setup.py:15`), creates symlinks from `~/.platformio/{lib,packages,platforms}` to the SDK dirs (`setup.py:93-113,151-155`), links `Supra.exe`/`Downloader.exe` (`setup.py:159-164`), then calls `update.py`.
 - **[V]** `update.py:24-30` runs `pip install -U pip platformio` through the Aliyun mirror (`mirrors.aliyun.com`) — network access, and it upgrades PlatformIO.
 - **[V]** `.presetup.ps1:11-26` **deletes** a folder `AgRV_pio` in the current directory (`Remove-Item -Recurse -Force`). Never run it from a directory that contains the SDK.
-- **[V]** `.setup.ps1:12` hard-codes `D:\TT\AgRV_pio\python_dist\python.exe setup.py D:\TT\AgRV_pio` and elevates.
-- **[V]** The install was already done on this PC: `C:\Users\User\.platformio\packages\{framework-agrv_*,tool-agrv_*,toolchain-agrv*}` are symlinks to `D:\TT\AgRV_pio\packages\…` (links dated 2026-03-13). Logs inside the SDK show `C:/Users/User/.platformio/packages/tool-agrv_logic/etc/AGRV2K_templ.qsf` (`EX/HyperRAM/rgb/logic/logic_ip_log.txt:531`).
+- **[V]** `.setup.ps1:12` hard-codes `<path-to-AgRV_pio-sdk>\python_dist\python.exe setup.py <path-to-AgRV_pio-sdk>` and elevates.
+- **[V]** The install was already done on this PC: `%USERPROFILE%\.platformio\packages\{framework-agrv_*,tool-agrv_*,toolchain-agrv*}` are symlinks to `<path-to-AgRV_pio-sdk>\packages\…` (links dated 2026-03-13). Logs inside the SDK show `C:/Users/User/.platformio/packages/tool-agrv_logic/etc/AGRV2K_templ.qsf` (`EX/HyperRAM/rgb/logic/logic_ip_log.txt:531`).
 - **[V]** The SDK folder has been written to by earlier builds (e.g. `EX/HyperRAM/rgb/logic/{db,quartus_logs,simulation}`, dated 2026-03-31), so it is not pristine.
 - **[V]** `L/license/license.txt:1` holds a node-locked license (expiry string 2036-02-07); Supra "requires a license" (`L/doc/INSTALL.txt:33-34`). Whether it works for `af.exe` on another PC is **[U]**.

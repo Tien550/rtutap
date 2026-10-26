@@ -1,6 +1,6 @@
 # AG32 board information (SDK reference board, pins, clocks)
 
-Paths relative to `D:\TT\AgRV_pio`. `B` = `platforms/AgRV/boards`. **[V]** read in source, **[I]** inferred, **[U]** unknown.
+Paths relative to `<path-to-AgRV_pio-sdk>`. `B` = `platforms/AgRV/boards`. **[V]** read in source, **[I]** inferred, **[U]** unknown.
 
 > **Important:** the SDK ships **generic reference boards**, not a schematic of *your* physical board. Everything below about LEDs/buttons/connectors describes the SDK's `agrv2k_*` reference board (`B/agrv2k_103/board.ve`). Whether your RTUtap hardware matches it is **[U]** — check against your schematic.
 

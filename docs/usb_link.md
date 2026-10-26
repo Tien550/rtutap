@@ -113,3 +113,6 @@ A real bug was found by the mutation check: the first `@CFG` parser accumulated 
 | `line_cfg_stop_bit` | `line_coding` |
 | `char_bits_no_parity` | `line_coding` |
 | `buscfg_equal_ignores_stop` | `line_coding` |
+
+## Size of the firmware (`pio run -e debug`, rv32imafc GCC)
+2026-10-26, USB link without the banner change: 66,144 B flash (25.2 % of 262,144), 27,568 B RAM (21.0 % of 131,072). With the bus-config banner, `@CFG` source tracking and the back-pressure LED: **66,956 B flash (25.5 %), 27,736 B RAM (21.2 %)**. The firmware must stay below the FPGA image at `0x80027000` (159,744 B = 156 KiB): 66,956 B leaves 92.8 kB.

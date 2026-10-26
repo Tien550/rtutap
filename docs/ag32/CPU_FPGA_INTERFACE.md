@@ -1,6 +1,6 @@
 # CPU ↔ FPGA interface (user logic as a memory-mapped peripheral)
 
-Paths relative to `D:\TT\AgRV_pio`. `P` = `platforms/AgRV`, `S` = `packages/framework-agrv_sdk/src`, `EX` = `P/examples`. **[V]** read in source, **[I]** inferred, **[U]** unknown (see [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md)).
+Paths relative to `<path-to-AgRV_pio-sdk>`. `P` = `platforms/AgRV`, `S` = `packages/framework-agrv_sdk/src`, `EX` = `P/examples`. **[V]** read in source, **[I]** inferred, **[U]** unknown (see [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md)).
 
 ## 1. Architecture in one picture
 

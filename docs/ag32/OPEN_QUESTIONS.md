@@ -1,6 +1,6 @@
 # AG32 recon — open questions, unknowns and conflicts
 
-Paths relative to `D:\TT\AgRV_pio`. Priority: **P1** blocks a design decision for RTUtap, **P2** needed before hardware bring-up, **P3** nice to know.
+Paths relative to `<path-to-AgRV_pio-sdk>`. Priority: **P1** blocks a design decision for RTUtap, **P2** needed before hardware bring-up, **P3** nice to know.
 "Resolve by": **bench** = test on the physical board, **vendor** = ask Alta Gate / AGM, **trial** = run a build (needs your go-ahead; builds write into the SDK/PlatformIO dirs), **schematic** = read your PCB docs.
 
 ## A. Chip identity and limits
@@ -85,7 +85,7 @@ Paths relative to `D:\TT\AgRV_pio`. Priority: **P1** blocks a design decision fo
 ## G. Safety notes for later phases
 
 - Do **not** run `.presetup.ps1` (deletes `AgRV_pio` in the current dir), `setup.py` (admin, creates links) or `update.py` (network, upgrades PlatformIO) without a decision; the install on this PC is already in place (SDK_OVERVIEW §4).
-- PlatformIO on this PC is linked to the SDK by symlinks (`C:\Users\User\.platformio\packages\… → D:\TT\AgRV_pio\packages\…`), so edits/builds that write into those packages affect the shared SDK.
-- Paths with non-ASCII characters break PlatformIO/the SDK (`INSTALL.txt:18-19`); keep the RTUtap repo path ASCII (it is: `D:\TT\Project_AGM\RS485`).
+- PlatformIO on this PC is linked to the SDK by symlinks (`%USERPROFILE%\.platformio\packages\… → <path-to-AgRV_pio-sdk>\packages\…`), so edits/builds that write into those packages affect the shared SDK.
+- Paths with non-ASCII characters break PlatformIO/the SDK (`INSTALL.txt:18-19`); keep the RTUtap repo path ASCII (it is: `<repo>`).
 - Repo has no `CLAUDE.md`/git yet (checked at recon start), so Step 4's proposal is a new-file proposal.
 
