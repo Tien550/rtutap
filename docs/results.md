@@ -196,23 +196,24 @@ Every design module was subjected to intentional single-point RTL/C source damag
 | **FPGA RTL** | `timestamp` | 21 | 21 | 100.0 % | `docs/timestamp.md` §77 |
 | **FPGA RTL** | `auto_de` | 25 | 25 | 100.0 % | `docs/auto_de.md` §71 |
 | **FPGA RTL** | `tx_path` | 83 | 83 | 100.0 % | `docs/tx_path.md` §134 |
-| **FPGA RTL** | `frame_detector` | 101 | 101 | 100.0 % | `docs/synth_native.md` §50 |
+| **FPGA RTL** | `frame_detector` | 101 | 101 | 100.0 % | `docs/frame_detector.md` (mutant table) |
 | **FPGA RTL** | `event_fifo` | 42 | 42 | 100.0 % | `docs/event_fifo.md` §45 |
 | **FPGA RTL** | `regs` | 74 | 74 | 100.0 % | `docs/registers.md` §77 |
 | **FPGA RTL** | `mode_ctrl` | 45 | 45 | 100.0 % | `docs/mode_ctrl.md` §51 |
 | **FPGA RTL** | `rtutap_core` | 52 | 52 | 100.0 % | `docs/rtutap_core.md` §62 |
 | **Firmware** | `rtutap_usb.c` | 66 | 66 | 100.0 % | `docs/usb_link.md` §45 |
-| **Total** | **All 13 Modules** | **557** | **557** | **100.0 %** | Composite total |
+| **Platform wrapper** | `rtutap_platform_ip.v` | 34 | 34 | 100.0 % | `docs/phase7a_plan.md`, `tb/platform/test_platform.py` (`MUTANTS`) |
+| **Total** | **12 RTL modules (491) + platform wrapper (34) + firmware (66)** | **591** | **591** | **100.0 %** | Composite total; complete run of 2026-10-26 (`make test-full`, then the two runner timeouts re-run: `baud_gen` 5/5, `tx_path` 83/83) |
 
 ### 6.2 Test Suite Execution Summary
 
 | Test Suite | Environment / Framework | Test Count | Status | Scope |
 |---|---|---|---|---|
-| **RTL Verification** | WSL2 / cocotb + Verilator + Icarus | 196 tests (`make test-full`) | **All Pass** | Clock/baud matrix, volume runs, error injection |
-| **Formal Safety** | WSL2 / Yosys SAT solver | 2 proofs (`make prove-de`) | **PROVEN** | DE pin force-low and mode state machine |
+| **RTL Verification** | WSL2 / cocotb + Verilator + Icarus | 204 tests (`make test-full`) + 16 mutation-test functions | **All Pass** | Clock/baud matrix, volume runs, error injection |
+| **Formal Safety** | WSL2 / Yosys SAT solver | 11 proven statements + 3 non-vacuity checks in 3 proof scripts (`make prove-de`: tx_path 3, core 7, mode 1) | **PROVEN** | DE pin force-low and mode state machine |
 | **Firmware USB** | Python 3 + gcc (ASan / UBSan) C harness | 6 test groups in `test_usb.py` (framer, line coding, `@CFG`, command parser, identity / flash-UID guard, baud divisor) | **All Pass** | `@CFG` parser, line coding, descriptor rules |
-| **Host Tool** | Windows & Linux / `pytest host/tests` | 47 unit tests | **All Pass** | CRC vectors, COBS, event words, pairing, CLI, reconnect |
-| **ESP32 Simulator** | WSL2 / standalone C++ test runner | 11 unit tests (`test_modbus_core`) | **All Pass** | Modbus slave core, fault engine, traffic generator |
+| **Host Tool** | Windows & Linux / `pytest host/tests` | 48 unit tests | **All Pass** | CRC vectors, COBS, event words, pairing, CLI, reconnect |
+| **ESP32 Simulator** | WSL2 / standalone C++ test runner | 12 unit tests (`test_modbus_core`) | **All Pass** | Modbus slave core, fault engine, traffic generator |
 
 ---
 

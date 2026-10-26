@@ -88,12 +88,12 @@ RTUtap enforces a multi-tiered verification methodology across hardware, firmwar
 1. **Formal SAT Verification (`make prove-de`):**
    - Yosys formal verification (`sat -seq 1 -prove`) formally proves property **P1** (DE locked to 0 and TX held at 1 in all non-ADAPTER modes across all possible flop states) and property **P2** (mode state machine safety).
 2. **Exhaustive Mutation Testing (100 % Kill Rate):**
-   - **557 out of 557 mutants caught** across all 12 RTL modules (491 mutants) and firmware link logic (66 mutants).
-   - Module breakdown: `baud_gen` (5/5), `uart_rx` (13/13), `uart_tx` (10/10), `crc16_modbus` (20/20), `timestamp` (21/21), `auto_de` (25/25), `tx_path` (83/83), `frame_detector` (101/101), `event_fifo` (42/42), `regs` (74/74), `mode_ctrl` (45/45), `rtutap_core` (52/52), and `rtutap_usb.c` (66/66).
+   - **591 out of 591 mutants caught** across the 12 RTL modules (491 mutants), the AG32 platform wrapper (34 mutants) and the firmware USB-link logic (66 mutants); verified by a complete `make test-full` / `make mutate` run on 2026-10-26.
+   - Module breakdown: `baud_gen` (5/5), `uart_rx` (13/13), `uart_tx` (10/10), `crc16_modbus` (20/20), `timestamp` (21/21), `auto_de` (25/25), `tx_path` (83/83), `frame_detector` (101/101), `event_fifo` (42/42), `regs` (74/74), `mode_ctrl` (45/45), `rtutap_core` (52/52), platform wrapper `rtutap_platform_ip.v` (34/34), and `rtutap_usb.c` (66/66).
 3. **Unit & Integration Test Suites:**
-   - **RTL:** 196 tests in `make test-full` using cocotb, Verilator, and Icarus Verilog covering clock/baud variations, error injections, and volume transactions.
-   - **Host Tool:** 47 unit tests in `pytest host/tests` covering Modbus decoding, CRC-16, COBS framing, CLI, and auto-reconnect.
-   - **ESP32 Simulator:** 11 C++ unit tests in `tools/esp32_modbus_slave/test` verifying slave responses, fault injection, and generator frames.
+   - **RTL:** 204 tests in `make test-full` (plus 16 mutation-test functions) using cocotb, Verilator, and Icarus Verilog covering clock/baud variations, error injections, and volume transactions.
+   - **Host Tool:** 48 unit tests in `pytest host/tests` covering Modbus decoding, CRC-16, COBS framing, CLI, and auto-reconnect.
+   - **ESP32 Simulator:** 12 C++ unit tests in `tools/esp32_modbus_slave/test` verifying slave responses, fault injection, and generator frames.
 4. **Physical Bench Verification:**
    - 7 Saleae logic analyzer datasets (16 MS/s) in `docs/bench/` verifying DE pulses, lead/tail, character pitch, line coding walk, and reset safety.
 
