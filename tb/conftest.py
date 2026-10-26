@@ -27,6 +27,29 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "mutation: mutation check, run by `make mutate` (and `make test-full`) only")
 
 
+# --- CI subset (docs/ci.md) -----------------------------------------------------------------------------------------------
+# `make test-ci` (RTUTAP_CI=1) keeps these directories whole and, for the three heavy modules, only the listed cheapest cell of each. Measured with 10 parallel workers
+# (2026-10-26): the kept set is about 600 CPU-seconds, the three heavy modules together 1900 (frame_detector 643, rtutap_core 824, tx_path 449). Everything else
+# (the full clock / baud matrix, volume runs, mutation checks) is local only: `make test`, `make test-full`, `make mutate`.
+CI_WHOLE_DIRS = {"baud_gen", "crc16_modbus", "event_fifo", "mode_ctrl", "regs", "selftest", "timestamp", "uart_rx", "uart_tx", "auto_de", "platform"}
+CI_CELLS = {
+    "tx_path/test_tx_path.py::test_prove_de",
+    "tx_path/test_tx_path.py::test_tx_path[12MHz-115200]",
+    "frame_detector/test_frame_detector.py::test_frame_detector[12MHz-115200]",
+    "rtutap_core/test_rtutap_core.py::test_rtutap_core[12MHz-38400-p2s1]",
+}
+
+
+def pytest_collection_modifyitems(config, items):
+    if os.environ.get("RTUTAP_CI") != "1":
+        return
+    keep, drop = [], []
+    for item in items:
+        (keep if item.nodeid.split("/")[0] in CI_WHOLE_DIRS or item.nodeid in CI_CELLS else drop).append(item)
+    config.hook.pytest_deselected(items=drop)
+    items[:] = keep
+
+
 def pytest_report_header(config):
     return f"rtutap seed: {SEED}  (repeat with RTUTAP_SEED={SEED} make test)"
 

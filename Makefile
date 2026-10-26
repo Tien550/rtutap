@@ -6,6 +6,7 @@
 #   make prove-de         Yosys SAT proof: the DE pin is 0 and the TXD pin 1 for every internal state unless the effective mode is ADAPTER (tx_path, rtutap_core), and the mode_ctrl update rule
 #   make test             fast everyday set: test-rtl + test-host (RTL tests marked `full` or `mutation` are skipped)
 #   make mutate           mutation checks (RTL damaged on purpose, the tests must fail on every mutant), all modules
+#   make test-ci          the reduced RTL subset of the CI gate (docs/ci.md); JOBS=2 for a 2-core runner
 #   make test-full        everything: fast set + volume runs + full matrix + make mutate (run at every phase gate)
 #   make test-<module>    fast set of one module, e.g. make test-uart_rx (planned modules without a testbench are skipped)
 #   make mutate-<module>  mutation checks of one module, e.g. make mutate-crc16_modbus
@@ -49,7 +50,7 @@ MUT_JOBS ?= 3
 XDIST     := $(shell $(PY) -c 'import xdist' 2>/dev/null && echo "-n $(JOBS)")
 MUT_XDIST := $(shell $(PY) -c 'import xdist' 2>/dev/null && echo "-n $(MUT_JOBS)")
 
-.PHONY: help check lint prove-de test test-full test-rtl test-host mutate synth clean
+.PHONY: help check lint prove-de test test-ci test-full test-rtl test-host mutate synth clean
 
 help:
 	@sed -n '2,15p' Makefile | sed 's/^# \{0,1\}//'
@@ -77,6 +78,10 @@ test: test-rtl test-host
 
 test-rtl:
 	cd tb && $(PY) -m pytest -q -p no:cacheprovider $(XDIST) -m "not full and not mutation"
+
+# Reduced RTL subset of the CI gate (docs/ci.md, subset defined in tb/conftest.py): no full matrix, no volume tests, no mutation checks. `JOBS=2 make test-ci` on a 2-core runner.
+test-ci:
+	cd tb && RTUTAP_CI=1 $(PY) -m pytest -q -p no:cacheprovider $(XDIST) -m "not full and not mutation"
 
 test-full: test-host prove-de
 	cd tb && RTUTAP_FULL=1 $(PY) -m pytest -q -p no:cacheprovider $(XDIST) -m "not mutation"

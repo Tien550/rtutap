@@ -1,0 +1,40 @@
+# CI: a fast gate, not the full verification
+
+`.github/workflows/ci.yml` runs on every push to `main` and on pull requests. It is a **fast gate (target: a few minutes, hard limit 20 minutes per job)**. The full verification stays local (CLAUDE.md: phase gates and the pre-push gate).
+
+## What CI covers
+
+| Job | Step | What it checks | Local equivalent |
+|---|---|---|---|
+| `rtl` | `scripts/check_toolchain.sh --ci` | tool minimums: Icarus 12.0, Verilator 5.032, Yosys 0.52, cocotb 2.0, pytest 8.0, xdist 3.0 | `make check` |
+| `rtl` | `make lint` | `verilator --lint-only -Wall` on every RTL module, the self-test DUT and the AG32 wrapper with the vendor bridge; then the **SAT proofs** (`make prove-de`: DE pin 0 and TXD pin 1 outside ADAPTER, and the mode update rule) | `make lint` |
+| `rtl` | `make test-ci` | a **reduced RTL test subset** (below) | `make test` (superset) |
+| `host` | `make test-host` | host tool pytest (`host/tests`, 56 tests: decoders, CRC, COBS, pairing, CLI, reconnect with a fake transport, analyze, simulator) | `make test-host` |
+
+### The reduced RTL subset (`make test-ci`, defined in `tb/conftest.py`: `CI_WHOLE_DIRS`, `CI_CELLS`)
+- **Whole test directories:** `baud_gen`, `crc16_modbus`, `event_fifo`, `mode_ctrl`, `regs`, `selftest`, `timestamp`, `uart_rx`, `uart_tx`, `auto_de`, `platform` (the AG32 wrapper and the firmware logic: formatter, ADAPTER, self-test judge, USB link logic with ASan / UBSan).
+- **One cheapest cell of each heavy module:** `tx_path` (`test_prove_de`, `test_tx_path[12MHz-115200]`), `frame_detector` (`test_frame_detector[12MHz-115200]`), `rtutap_core` (`test_rtutap_core[12MHz-38400-p2s1]`).
+- Measured with 10 parallel workers on 2026-10-26: the kept set is about 600 CPU-seconds; the three heavy modules together cost about 1900 CPU-seconds (frame_detector 643, rtutap_core 824, tx_path 449) and are mostly dropped. Timing on 2 CPUs: see the end of this file.
+
+## What CI does NOT cover (local only)
+
+- **The full RTL matrix** (all clock / baud / parity / stop cells) and **volume tests**: `make test-full`.
+- **Mutation checks** (591 mutants: 491 RTL + 34 platform wrapper + 66 firmware): `make mutate`. About 55 minutes with 3 parallel workers on a 10-core PC. This is the claim in the README ("591/591 caught"); CI does not reproduce it.
+- **Synthesis estimates** (`make synth`) and the **real FPGA flow** (Yosys + Supra, `run_synth.ps1`: LUT4 / Fmax gates): needs the AG32 toolchain, Windows.
+- **Firmware build** (needs the AG32 SDK and PlatformIO) and **everything that touches the board** (flash, bench, logic-analyzer captures, ESP32 generator).
+- **The ESP32 simulator unit tests** (`make -C tools/esp32_modbus_slave/test run`, plain g++): not in CI yet.
+
+A green CI therefore means: the RTL lints cleanly, the DE-pin safety proofs hold, the core modules pass their basic tests, and the host tool works. It does **not** mean the project passed the pre-push gate. Run `make test-full` (includes `make mutate` and `make prove-de`) and `make lint` before every push that changes RTL, as CLAUDE.md requires.
+
+## Design of the workflow (why it looks like this)
+
+The first version stayed "in progress" for 40+ minutes. Causes found by reading it against the local numbers:
+1. `make test-rtl` runs 93 tests; the CI venv installed only `cocotb pytest`, **no `pytest-xdist`**, so the Makefile ran them one after the other. Locally they take 7 min 44 s with 10 workers; serially it is an hour or more on a 2-core runner.
+2. The OSS CAD Suite (about 0.7 GB, 2+ GB extracted) was fetched again in every run.
+3. No `timeout-minutes` anywhere, so a stuck step ran until the 6-hour default.
+
+Changes: `timeout-minutes` on every job (20 for `rtl`, 10 for `host`, 8 for the download step); the extracted suite is cached with `actions/cache` under the pinned release tag (`2026-10-23`, asset `oss-cad-suite-linux-x64-20261023.tgz`, downloaded with `curl --retry` only on a cache miss); Python packages are pinned in `requirements-ci.txt` (cocotb 2.1.0, pytest 9.1.1, pytest-xdist 3.8.0, pyserial 3.5 = what the project is tested with); `JOBS=2` for the 2-core runner; `concurrency` cancels a superseded run; `make synth` was removed from CI.
+If a CI step is red, the log's step timings show whether it is the download, the lint, the proofs or the tests.
+
+## Measured cost of the CI subset (2026-10-26)
+`taskset -c 0,1 make test-ci JOBS=2` (two CPUs, like a GitHub runner of a private repository): **76 tests passed in 212 s** (3 min 32 s), selected from 220 collected (144 deselected). The lint plus the three proof scripts take about 2 minutes more on the same machine (full `make lint` was about 3 minutes with the proofs). Expected total with the cached CAD suite: 8 to 10 minutes; the first run after a cache miss adds the 0.7 GB download. The 20-minute job limit leaves a margin of about two.

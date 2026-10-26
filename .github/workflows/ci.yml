@@ -1,40 +1,80 @@
-# CI skeleton. Runs only after the project owner pushes; local `make test` is the gate for every phase.
-# UNVERIFIED until the first push (Phase 0 only checked the Makefile targets locally).
+# CI = a FAST gate (minutes), not the full verification. Design and what is / is not covered: docs/ci.md.
+#   CI covers : Verilator lint of every module, the SAT proofs (make prove-de, part of make lint), a reduced RTL test subset (make test-ci), the host-tool pytest (make test-host).
+#   CI does NOT run : the full RTL matrix and volume tests (make test-full), the mutation checks (make mutate), the firmware PC tests of the board-specific parts that need the
+#                     AG32 SDK, synthesis (make synth) and anything that touches the board. Those stay local and are the phase / pre-push gates (CLAUDE.md).
+# History: the first runs of the previous version (make test-rtl = 93 tests, no pytest-xdist in the venv, so serial; fresh 0.7 GB download every run, no timeouts) stayed
+# "in progress" for 40+ minutes; every job below has a timeout so that a hang fails fast.
 name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+# a newer push to the same ref cancels the run that is still going
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  OSS_CAD_TAG: "2026-10-23"          # YosysHQ/oss-cad-suite-build release (exists; asset oss-cad-suite-linux-x64-20261023.tgz). Bump deliberately, never "latest".
+  OSS_CAD_ASSET: "oss-cad-suite-linux-x64-20261023.tgz"
 
 jobs:
   rtl:
+    name: RTL lint + proofs + reduced tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      # Icarus, Verilator, Yosys, GTKWave at recent versions (apt versions on the runner are older than the ones verified in SIM_FLOW.md).
-      # Pinned to one nightly release for reproducibility (tag exists upstream; its tool versions are not yet checked against
-      # scripts/check_toolchain.sh minimums — the first CI run does that). Bump deliberately, never use "latest".
-      - uses: YosysHQ/setup-oss-cad-suite@v3
+
+      # OSS CAD Suite (Icarus, Verilator, Yosys): extracted tree cached under the pinned tag, downloaded only on a cache miss (about 0.7 GB), with retries and a time limit.
+      - name: Cache OSS CAD Suite
+        id: cad
+        uses: actions/cache@v4
         with:
-          version: "2026-10-23"
+          path: ~/oss-cad-suite
+          key: oss-cad-suite-${{ env.OSS_CAD_TAG }}-linux-x64
+      - name: Download OSS CAD Suite (cache miss only)
+        if: steps.cad.outputs.cache-hit != 'true'
+        timeout-minutes: 8
+        run: |
+          curl -fL --retry 3 --retry-delay 5 --max-time 420 -o "$RUNNER_TEMP/cad.tgz" \
+            "https://github.com/YosysHQ/oss-cad-suite-build/releases/download/${OSS_CAD_TAG}/${OSS_CAD_ASSET}"
+          tar -xzf "$RUNNER_TEMP/cad.tgz" -C "$HOME"
+          rm -f "$RUNNER_TEMP/cad.tgz"
+      - name: Put the suite on PATH
+        run: echo "$HOME/oss-cad-suite/bin" >> "$GITHUB_PATH"
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Python venv (cocotb, pytest)
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+      - name: Python venv (versions as tested locally)
         run: |
           python -m venv "$HOME/.venvs/rtutap"
-          "$HOME/.venvs/rtutap/bin/pip" install cocotb pytest
+          "$HOME/.venvs/rtutap/bin/pip" install -r requirements-ci.txt
       - run: bash scripts/check_toolchain.sh --ci
-      - run: make lint
-      - run: make test-rtl
-      - run: make synth
+      - name: Lint (Verilator -Wall on every module) and SAT proofs (make prove-de)
+        run: make lint
+      - name: Reduced RTL test subset (make test-ci, see docs/ci.md)
+        run: make test-ci JOBS=2
 
   host:
+    name: Host tool pytest
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pytest pyserial
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+      - run: pip install -r requirements-ci.txt
       - run: make test-host
