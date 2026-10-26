@@ -34,6 +34,11 @@ the user pushes (and again when something in it changes).
   the local 0.52 (`scripts/prove_de.sh` prints PROVEN / FAILED per mode and checks that mode 01 *can* drive DE, so a vacuous proof fails).
 - [ ] `make test-full` green with the seed printed in the log (a failing run prints `RTUTAP_SEED=<n>`).
 
+## USB identity (before any push / release of the USB firmware)
+
+- [ ] **Request a PID under VID 0x1209 from pid.codes** (open-source hardware / firmware: public repository with a licence, one pull request to the pid.codes repository), record the allocated PID in `docs/usb1_feasibility.md` and in the USB descriptor (docs/phase7c_usb_plan.md §4). Until then the firmware uses the SDK test VID/PID 0xCAFE:0x4001 and must not be given to third parties.
+- [ ] USB serial string = the flash unique ID (or the documented fallback); product / manufacturer strings final.
+
 ## Open items to re-check
 
 - [ ] Facts tagged **[U]** in `docs/ag32/` that a phase depended on (device LUT/FF totals, FPGA max clock, USB wiring).
