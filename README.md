@@ -148,7 +148,12 @@ rtutap send --port COM21 --baud 9600 --parity E --slave 1 --fc 03 --addr 0 --cou
 
 # 5. Offline replay of captured log or simulation dump:
 rtutap replay capture.csv
+
+# 6. Decode a logic-analyzer CSV (Saleae export) into frames with DE lead / tail and character pitch:
+rtutap analyze docs/bench/2026-10-26_usb_adapter_qmodmaster.csv --tx 0 --de 1 --baud 9600 --parity E --stop 1
 ```
+
+Further reading: [`docs/reproduce.md`](docs/reproduce.md) (how to reproduce every headline number), [`docs/modbus_timing.md`](docs/modbus_timing.md) (t1.5 / t3.5, DE lead / tail, response time), [`docs/troubleshooting.md`](docs/troubleshooting.md), and [`examples/`](examples/) (small sample captures).
 
 ---
 
@@ -161,9 +166,13 @@ rtutap/
 ├── platform/ag32/              # APB wrapper, firmware (TinyUSB CDC), pin constraints
 ├── host/                       # Python host package (rtutap), CLI, decoders, tests
 ├── tools/esp32_modbus_slave/   # ESP32 Modbus RTU slave simulator with fault injection
+├── examples/                   # Small sample captures for the host tool (see examples/README.md)
 ├── docs/                       # Specifications, register maps, hardware logs, results
 │   ├── SPEC.md                 # Project specification v1.1
 │   ├── results.md              # Detailed experimental evidence and measurement catalog
+│   ├── reproduce.md            # Commands that reproduce each headline number
+│   ├── modbus_timing.md        # Modbus RTU timing, DE lead / tail, response time
+│   ├── troubleshooting.md      # Symptoms, causes, fixes
 │   ├── host_tool.md            # Host tool installation and CLI guide
 │   ├── esp32_slave.md          # ESP32 slave wiring, commands, and scenarios
 │   └── bench/                  # Logic analyzer CSV captures and timing analyses

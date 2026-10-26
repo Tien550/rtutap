@@ -135,12 +135,22 @@ Offset  Size     Type       Field
   - USB Serial String: 128-bit factory flash unique ID (32 hex characters, e.g. `313550411634383851A4CD007883024C`), guaranteeing stable COM port naming across resets and reconnects.
 - **DAP-Link Bridge (UART0):** USB VID:PID **`0xCAFE:0x1001`** (CMSIS-DAP / UART0 debug port).
 
-### 6.2 Bus Configuration Command (`@CFG`)
-In **SNIFF** and **LOOPBACK** modes, host configuration is delivered via plain text commands over the CDC port (bytes from the PC are never transmitted onto the RS-485 bus):
-- Command syntax: `@CFG <baud> <N|E|O> <1|2>\n` (e.g. `@CFG 19200 E 1\n`).
-- Accepted reply: `CFG OK <baud> 8<parity><stop> (t1.5=... us, t3.5=... us)\r\n`.
-- Rejected reply: `CFG ERR <reason>\r\n` (e.g. `CFG ERR parity must be N, E or O` or `CFG ERR baud rate out of range`).
-- **Unsupported Line Coding Policy:** Configurations with data bits $\ne 8$ or invalid baud rates are immediately rejected with `CFG ERR` and the host tool halts with non-zero exit status.
+### 6.2 Bus Configuration Command (`@CFG`) & Status Query (`?`)
+In **SNIFF** and **LOOPBACK** modes, host configuration and monitoring commands are delivered via plain text commands over the CDC port (bytes from the PC are never transmitted onto the RS-485 bus):
+- **Configure Bus (`@CFG`):**
+  - Command syntax: `@CFG <baud> <N|E|O> <1|2>\n` (e.g. `@CFG 19200 E 1\n`).
+  - Accepted reply: `CFG OK: baud=<baud> parity=<P> stop=<S> t1.5=...us t3.5=...us\r\n` followed by `BUS CONFIG: <baud> 8<P><S> (t1.5=... us, t3.5=... us)\r\n`.
+  - Rejected reply: `CFG ERR: <reason>\r\n` (e.g. `CFG ERR: unsupported baud 99999` or `CFG ERR: unsupported parity M`).
+  - **Unsupported Line Coding Policy:** Configurations with data bits $\ne 8$ or invalid baud rates are immediately rejected with `CFG ERR` and the host tool halts with non-zero exit status.
+- **Status Query (`?`):**
+  - Command syntax: `?\n`.
+  - Reply: Key-value lines detailing active state:
+    ```text
+    STATUS mode=SNIFF state=RUNNING
+    STATUS baud=9600 format=8E1
+    STATUS timings t1.5=1718us t3.5=4010us
+    STATUS frames=12 crc_errs=0
+    ```
 
 ### 6.3 ADAPTER Mode Contracts
 - **One-ADU-One-`write()` Contract:** In ADAPTER mode, the host tool must buffer each complete Modbus request (ADU including CRC) and issue it in a single `write()` call. This prevents OS-level USB packet fragmentation from generating spurious inter-character gaps ($t_{1.5}$ violations) on the RS-485 bus.
@@ -152,4 +162,7 @@ When the device reboots or the USB link is unplugged/replugged:
 2. Host polls for device re-enumeration (matching `CAFE:4001` or port name) every 0.5 s.
 3. Upon reconnection, host re-applies any active `@CFG` settings.
 4. CSV and JSONL capture files remain open across the gap, recording an explicit gap marker (`--- DISCONNECTED ---`).
+
+### 6.5 Simulated Device Link (CI / Hardware-Free Testing)
+For automated testing in CI environments without hardware, `rtutap.sim.DeviceSimulator` emulates this exact text and binary protocol over a TCP socket (`socket://127.0.0.1:<port>`). It supports banner generation, `@CFG` parameter validation, `?` status queries, frame line emissions, and Modbus RTU request-response transactions.
 

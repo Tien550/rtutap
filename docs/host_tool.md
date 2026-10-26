@@ -47,11 +47,12 @@ rtutap --help
 
 ## 2. CLI Usage & Commands
 
-The tool provides four primary commands:
+The tool provides five primary commands:
 1. `rtutap ports`: List connected serial ports and detect RTUtap devices.
-2. `rtutap sniff`: Live monitoring of Modbus traffic with auto-reconnect and `@CFG` bus setup.
+2. `rtutap sniff`: Live monitoring of Modbus traffic with auto-reconnect, `@CFG` bus setup, and session statistics.
 3. `rtutap send`: Sending Modbus requests in ADAPTER mode and waiting for responses.
-4. `rtutap replay`: Offline inspection and conversion of logs and simulation dumps.
+4. `rtutap replay`: Offline inspection, conversion, and statistics of logs and simulation dumps.
+5. `rtutap analyze`: Decoding Saleae digital logic analyzer CSV captures into Modbus frames with DE lead/tail and pitch timings.
 
 ---
 
@@ -91,9 +92,16 @@ rtutap sniff --port COM21 --bus-baud 19200 --bus-parity E --bus-stop 1
 # Sniff with CSV and JSON Lines export:
 rtutap sniff --port COM21 --csv capture.csv --jsonl capture.jsonl
 
+# Sniff and export session statistics to JSON on exit:
+rtutap sniff --port COM21 --summary-json sniff_summary.json
+
 # Sniff binary COBS event stream (Phase 7 full):
 rtutap sniff --port COM21 --format events --baud 115200
 ```
+
+#### On-Demand & Session Summary Statistics
+- While sniffing, press `s` or `?` at any time to print an intermediate session statistics table without interrupting capture.
+- Pressing `Ctrl+C` prints the final session summary table and saves `--summary-json` if specified.
 
 #### Bus configuration banner (check it before you trust a decode)
 When the port is opened the firmware prints `BUS CONFIG <baud> 8<N|E|O><1|2> (source: ...)` and the mode line (`== mode SNIFF ... bus 9600 8E1 ==`); `rtutap sniff` shows both as `[device] ...` lines. The `source` says where the configuration came from: `boot default` (9600 8E1), `USB line coding in ADAPTER` or `@CFG`.
@@ -161,8 +169,75 @@ rtutap replay docs/phase7a_selftest_log.txt
 # Replay RTL simulation event dump:
 rtutap replay host/tests/fixtures/core_sniff_100000kHz_115200.txt --format events
 
-# Replay and export to CSV and JSON Lines:
-rtutap replay docs/phase7a_selftest_log.txt --csv selftest.csv --jsonl selftest.jsonl
+# Replay and export to CSV, JSON Lines, and session summary JSON:
+rtutap replay docs/phase7a_selftest_log.txt \
+    --csv selftest.csv --jsonl selftest.jsonl --summary-json selftest_summary.json
+```
+
+---
+
+### E. Logic Analyzer CSV Decoding (`rtutap analyze`)
+
+Decodes digital logic analyzer CSV captures (Saleae format: `Time [s], Channel 0..N`) directly into Modbus RTU frames. Computes character bit pitch, DE assertion lead (DE rise $\to$ start bit) and tail (stop bit $\to$ DE fall) timings, verifies CRCs, and prints session statistics.
+
+```bash
+# Analyze adapter capture with TX on Ch 0, DE on Ch 1, RX on Ch 2 (9600 8E1):
+rtutap analyze docs/bench/2026-10-26_adapter_fixed.csv \
+    --tx 0 --de 1 --rx 2 --baud 9600 --parity E --stop 1 \
+    --summary-json adapter_summary.json
+
+# Analyze QModMaster USB adapter session:
+rtutap analyze docs/bench/2026-10-26_usb_adapter_qmodmaster.csv \
+    --tx 0 --de 1 --baud 9600 --parity E --stop 1
+```
+
+Example tabular output:
+```text
+#    TIME (s)     BYTES                    CRC   DE LEAD    DE TAIL    PITCH (bits)   SUMMARY
+-------------------------------------------------------------------------------------------------------------------
+1        4.197698 01 03 00 00 00 01 84 0A  OK      10.4 µs     6.6 µs  11.1..11.1     ReadHoldingRegs(addr=0, count=1)
+2        5.195973 01 03 00 00 00 01 84 0A  OK      11.2 µs     6.6 µs  11.1..11.1     ReadHoldingRegs(addr=0, count=1)
+...
+```
+
+---
+
+### F. Session Statistics Summary
+
+At the end of a `sniff`, `replay`, or `analyze` run, `rtutap` formats a summary table breaking down metrics per slave address and overall bus utilization:
+
+```text
+=========================================================================================================
+                                  SESSION SUMMARY
+=========================================================================================================
+Duration:   21.078 s | Total Frames: 12    ( 0.57 fps) | Bus Util:  0.52% | Drops: 0   | Line Low: 0
+---------------------------------------------------------------------------------------------------------
+SLV   Frames  Reqs   Rsps   CRC Err  Excs   Gaps   Rsp Min    Rsp Avg    Rsp Max    Rsp P95   
+---------------------------------------------------------------------------------------------------------
+1     12      12     0      0        0      0      -          -          -          -         
+=========================================================================================================
+```
+
+- **Per-Slave Metrics:** Frames seen, requests, responses, CRC errors, Modbus exceptions, $t_{1.5}$ gap violations, and response times ($\text{min}, \text{avg}, \text{max}, \text{P95}$).
+- **Overall Metrics:** Duration, frames/second, physical bus utilization percentage, buffer overflow/drop counts, and `line_low_long` fault episodes.
+- **`--summary-json <file>`:** Exports all fields in structured JSON format.
+
+---
+
+### G. Device Simulator for CI Testing (No Hardware Required)
+
+The package includes `rtutap.sim.DeviceSimulator`, allowing tests and CLI scripts to run end-to-end without real hardware:
+- Exposes a TCP socket server compatible with `pyserial`'s `socket://127.0.0.1:<port>` syntax.
+- Emulates the text protocol banner, `@CFG` bus configuration handshakes, `?` status queries, frame lines, and interactive request/response cycles.
+
+```bash
+# In Python test code:
+from rtutap.sim import DeviceSimulator
+from rtutap.cli import main
+
+with DeviceSimulator(baud=9600, parity="E") as sim:
+    # Run sniff or send against sim.url
+    main(["send", "--port", sim.url, "--slave", "1", "--fc", "3", "--count", "1"])
 ```
 
 ---
@@ -194,7 +269,10 @@ host/src/rtutap/
 ├── modbus.py       # Modbus RTU PDU/ADU encoders/decoders
 ├── frame.py        # Frame assembly & request/response pairing engine
 ├── export.py       # CSV and JSON Lines tabular exporters
-└── transport/      # Serial (pyserial / loop://) and File transports
+├── stats.py        # Session statistics tracker and ASCII/JSON reporter
+├── analyze.py      # Logic analyzer CSV parser & DE timing extractor
+├── sim.py          # RTUtap device simulator for CI / hardware-free testing
+└── transport/      # Serial (pyserial / loop:// / socket://) and File transports
 ```
 
 ### Python API Examples
@@ -223,15 +301,33 @@ rsp_pdu = decode_pdu(b"\x03\x04\x12\x34\x56\x78", is_response=True)
 print(rsp_pdu.summary())  # ReadHoldingRegsResp(count=2, values=[0x1234, 0x5678])
 ```
 
-#### 3. Parsing text lines from firmware
+#### 3. Analyzing a Logic Analyzer CSV
 ```python
-from rtutap.text_decoder import TextDecoder
+from rtutap.analyze import analyze_logic_csv, print_analysis_table
 
-decoder = TextDecoder()
-line = "[12.366000] len=7 CRC=OK rsp=+20.318ms  01 03 02 12 34 B5 33"
-parsed = decoder.parse_line(line)
-if parsed.kind == "frame":
-    print(parsed.frame.summary)
-    print(f"Response time: {parsed.frame.response_time_ms} ms")
+frames, stats = analyze_logic_csv(
+    csv_path="docs/bench/2026-10-26_adapter_fixed.csv",
+    tx_ch=0,
+    de_ch=1,
+    rx_ch=2,
+    baud=9600,
+    parity="E",
+)
+print(f"Decoded {len(frames)} frames:")
+print_analysis_table(frames)
+stats.print_summary()
+```
+
+#### 4. Using the Device Simulator for Testing
+```python
+from rtutap.sim import DeviceSimulator
+from rtutap.transport.serial import SerialTransport
+
+with DeviceSimulator(baud=9600, parity="E") as sim:
+    transport = SerialTransport(sim.url)
+    transport.open()
+    banner = transport.readline()
+    print("Received banner:", banner)
+    transport.close()
 ```
 

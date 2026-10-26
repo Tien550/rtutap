@@ -6,12 +6,14 @@ import sys
 import time
 from typing import Any, Sequence
 import serial
+from rtutap.analyze import analyze_logic_csv, print_analysis_table
 from rtutap.cobs import CobsParser, PacketType
 from rtutap.crc import check_crc
 from rtutap.events import EventDecoder
 from rtutap.export import CsvExporter, JsonlExporter
 from rtutap.frame import Direction, FrameAssembler, ModbusFrame
 from rtutap.modbus import build_request, decode_pdu
+from rtutap.stats import SessionStats
 from rtutap.text_decoder import TextDecoder
 from rtutap.transport import Transport
 from rtutap.transport.file import FileTransport
@@ -158,6 +160,27 @@ def cmd_ports(args: argparse.Namespace) -> int:
     return 0
 
 
+def check_keyboard_stats(stats: SessionStats) -> None:
+    """Check non-blockingly if user pressed 's' or '?' to request stats summary."""
+    try:
+        if sys.stdin.isatty():
+            if sys.platform == "win32":
+                import msvcrt
+                while msvcrt.kbhit():
+                    ch = msvcrt.getch()
+                    if ch in (b"s", b"S", b"?"):
+                        stats.print_summary()
+            else:
+                import select
+                r, _, _ = select.select([sys.stdin], [], [], 0)
+                if r:
+                    line = sys.stdin.readline()
+                    if line.strip().lower() in ("s", "?"):
+                        stats.print_summary()
+    except Exception:
+        pass
+
+
 # ---- Subcommand: sniff ------------------------------------------------------
 
 
@@ -165,8 +188,13 @@ def cmd_sniff(args: argparse.Namespace) -> int:
     csv_exp = CsvExporter(args.csv) if args.csv else None
     jsonl_exp = JsonlExporter(args.jsonl) if args.jsonl else None
 
+    bus_baud = getattr(args, "bus_baud", None) or args.baud
+    bus_parity = getattr(args, "bus_parity", "E")
+    bus_stop = getattr(args, "bus_stop", 1)
+    stats = SessionStats(baud=bus_baud, parity=bus_parity, stopbits=bus_stop)
+
     print(f"Connecting to {args.port} at {args.baud} baud (format={args.format})...")
-    print("Press Ctrl+C to stop.\n")
+    print("Press Ctrl+C to stop (or press 's' for on-demand summary).\n")
     print_table_header()
 
     target_port = find_port(args.port) or args.port
@@ -191,6 +219,7 @@ def cmd_sniff(args: argparse.Namespace) -> int:
     try:
         while True:
             try:
+                check_keyboard_stats(stats)
                 if args.format == "text":
                     line = transport.readline()
                     if not line:
@@ -198,11 +227,13 @@ def cmd_sniff(args: argparse.Namespace) -> int:
                     parsed = decoder.parse_line(line)
                     if parsed.kind == "frame" and parsed.frame:
                         print_frame_row(parsed.frame)
+                        stats.record_frame(parsed.frame)
                         if csv_exp:
                             csv_exp.write_frame(parsed.frame)
                         if jsonl_exp:
                             jsonl_exp.write_frame(parsed.frame)
                     elif parsed.kind == "warn":
+                        stats.record_warning_text(parsed.data.get("message", parsed.raw))
                         ts_str = f"[{parsed.timestamp_s:12.6f}] " if parsed.timestamp_s is not None else ""
                         print(f"{ts_str}WARN: {parsed.data.get('message', parsed.raw)}")
                     elif parsed.kind == "banner" and (parsed.raw.startswith("BUS CONFIG") or parsed.raw.startswith("== mode")):
@@ -220,6 +251,7 @@ def cmd_sniff(args: argparse.Namespace) -> int:
                             for ev in ev_decoder.decode_bytes(payload):
                                 for frame in assembler.feed_event(ev):
                                     print_frame_row(frame)
+                                    stats.record_frame(frame)
                                     if csv_exp:
                                         csv_exp.write_frame(frame)
                                     if jsonl_exp:
@@ -257,6 +289,13 @@ def cmd_sniff(args: argparse.Namespace) -> int:
             csv_exp.close()
         if jsonl_exp:
             jsonl_exp.close()
+        stats.print_summary()
+        if getattr(args, "summary_json", None):
+            try:
+                stats.save_json(args.summary_json)
+                print(f"Summary JSON written to: {args.summary_json}")
+            except Exception as e:
+                print(f"Error writing summary JSON to {args.summary_json}: {e}", file=sys.stderr)
 
     return 0
 
@@ -417,6 +456,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
     jsonl_exp = JsonlExporter(args.jsonl) if args.jsonl else None
 
     count = 0
+    stats = SessionStats()
     transport = FileTransport(str(path))
     transport.open()
 
@@ -430,12 +470,14 @@ def cmd_replay(args: argparse.Namespace) -> int:
                 parsed = decoder.parse_line(line)
                 if parsed.kind == "frame" and parsed.frame:
                     print_frame_row(parsed.frame)
+                    stats.record_frame(parsed.frame)
                     count += 1
                     if csv_exp:
                         csv_exp.write_frame(parsed.frame)
                     if jsonl_exp:
                         jsonl_exp.write_frame(parsed.frame)
                 elif parsed.kind == "warn":
+                    stats.record_warning_text(parsed.data.get("message", parsed.raw))
                     ts_str = f"[{parsed.timestamp_s:12.6f}] " if parsed.timestamp_s is not None else ""
                     print(f"{ts_str}WARN: {parsed.data.get('message', parsed.raw)}")
                 elif parsed.kind == "tx_done":
@@ -457,6 +499,7 @@ def cmd_replay(args: argparse.Namespace) -> int:
                         for ev in ev_decoder.decode_bytes(payload):
                             for frame in assembler.feed_event(ev):
                                 print_frame_row(frame)
+                                stats.record_frame(frame)
                                 count += 1
                                 if csv_exp:
                                     csv_exp.write_frame(frame)
@@ -470,6 +513,46 @@ def cmd_replay(args: argparse.Namespace) -> int:
             jsonl_exp.close()
 
     print(f"\nReplay complete: {count} frames processed.")
+    stats.print_summary()
+    if getattr(args, "summary_json", None):
+        try:
+            stats.save_json(args.summary_json)
+            print(f"Summary JSON written to: {args.summary_json}")
+        except Exception as e:
+            print(f"Error writing summary JSON to {args.summary_json}: {e}", file=sys.stderr)
+    return 0
+
+
+# ---- Subcommand: analyze ----------------------------------------------------
+
+
+def cmd_analyze(args: argparse.Namespace) -> int:
+    try:
+        frames, stats = analyze_logic_csv(
+            csv_path=args.csv_file,
+            tx_ch=args.tx,
+            de_ch=args.de,
+            rx_ch=args.rx,
+            baud=args.baud,
+            parity=args.parity,
+            stop=args.stop,
+        )
+    except Exception as e:
+        print(f"Error analyzing CSV capture {args.csv_file}: {e}", file=sys.stderr)
+        return 1
+
+    print(f"Decoded {len(frames)} frames from {args.csv_file}:\n")
+    print_analysis_table(frames)
+    stats.print_summary()
+
+    if getattr(args, "summary_json", None):
+        try:
+            stats.save_json(args.summary_json)
+            print(f"Summary JSON written to: {args.summary_json}")
+        except Exception as e:
+            print(f"Error writing summary JSON to {args.summary_json}: {e}", file=sys.stderr)
+            return 1
+
     return 0
 
 
@@ -502,6 +585,7 @@ def create_parser() -> argparse.ArgumentParser:
     p_sniff.add_argument("--bus-stop", type=int, choices=[1, 2], default=1, help="Bus stop bits for @CFG (default: 1)")
     p_sniff.add_argument("--csv", help="Export frames to CSV file")
     p_sniff.add_argument("--jsonl", help="Export frames to JSON Lines file")
+    p_sniff.add_argument("--summary-json", help="Export session summary to JSON file")
     p_sniff.set_defaults(func=cmd_sniff)
 
     # Subcommand: send
@@ -534,7 +618,20 @@ def create_parser() -> argparse.ArgumentParser:
     )
     p_replay.add_argument("--csv", help="Export frames to CSV file")
     p_replay.add_argument("--jsonl", help="Export frames to JSON Lines file")
+    p_replay.add_argument("--summary-json", help="Export session summary to JSON file")
     p_replay.set_defaults(func=cmd_replay)
+
+    # Subcommand: analyze
+    p_analyze = sub.add_parser("analyze", help="Decode a Saleae logic-analyzer CSV capture")
+    p_analyze.add_argument("csv_file", help="Path to Saleae CSV file (Time [s], Channels 0..N)")
+    p_analyze.add_argument("--tx", type=int, required=True, help="Channel number for TX signal")
+    p_analyze.add_argument("--de", type=int, help="Channel number for DE signal (optional)")
+    p_analyze.add_argument("--rx", type=int, help="Channel number for RX signal (optional)")
+    p_analyze.add_argument("--baud", type=int, default=9600, help="RS-485 baud rate (default: 9600)")
+    p_analyze.add_argument("--parity", choices=["N", "E", "O"], default="E", help="Parity (default: E)")
+    p_analyze.add_argument("--stop", type=int, choices=[1, 2], default=1, help="Stop bits (default: 1)")
+    p_analyze.add_argument("--summary-json", help="Export session summary to JSON file")
+    p_analyze.set_defaults(func=cmd_analyze)
 
     return parser
 
