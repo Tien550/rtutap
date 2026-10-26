@@ -49,3 +49,11 @@ The `rtl` job passed; the `host` job failed in 4 s at `make test-host`. Reproduc
 | #5 | `03ac789` | 18 min 31 s | 13 s | green |
 | #6 | `ab0f2e7` | 13 min 47 s | 16 s | green, total 13 min 51 s |
 The old workflow (no xdist, no timeouts) needed 31 to 45 minutes and was cancelled. Since run #7 the `rtl` job is split into two parallel matrix jobs (lint + SAT proofs, reduced tests), each with the 20-minute limit, so that the wall time is the longer of the two; the CAD suite setup is paid by both (cached after the first run). The split keeps every test of the subset.
+
+### Run #7 (`93a0657`, the matrix split), all green, total 10 min 29 s
+| Job | Time |
+|---|---|
+| RTL lint + SAT proofs | 1 min 07 s |
+| RTL reduced tests | 10 min 25 s |
+| Host tool pytest | 14 s |
+The wall time is the longest job (`reduced tests`): `make test-ci` takes about 9 minutes on the runner against 3.5 minutes on the development PC with two CPUs (about 2.5 times slower); the CAD suite setup from the cache is short (the lint job needs only 1 min 07 s in total). Margin to the 20-minute job limit: about 10 minutes.
