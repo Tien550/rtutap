@@ -12,14 +12,18 @@
 #include "../src/rtutap_adapter.h"
 
 static int idle_flag = 1;
+static uint32_t cur_t;                            // last time seen on a "b" / "p" command
+static int model;                                 // "txmodel": the transmitter is busy for lead + n * char + tail after a hand-over, and idle again after that
+static uint32_t char_us, extra_us, busy_until;
 static void tx_frame(void *ctx, const uint8_t *d, unsigned n) {
   (void)ctx;
+  if (model) { printf("AT %u\n", cur_t); busy_until = cur_t + extra_us + n * char_us; }
   printf("TX %u", n);
   for (unsigned i = 0; i < n; i++) printf(" %02x", d[i]);
   printf("\n");
   idle_flag = 0;                                  // busy until the test says idle again
 }
-static int tx_idle(void *ctx) { (void)ctx; return idle_flag; }
+static int tx_idle(void *ctx) { (void)ctx; return model ? (int)((int32_t)(cur_t - busy_until) >= 0) : idle_flag; }
 static void to_pc(void *ctx, uint8_t b) { (void)ctx; printf("PC %02x\n", b); }
 
 int main(void) {
@@ -31,8 +35,10 @@ int main(void) {
     char cmd[16]; unsigned long long w; unsigned x, t;
     if (sscanf(line, "%15s", cmd) != 1) continue;
     if (!strcmp(cmd, "cfg")) { unsigned t35, fo; sscanf(line, "%*s %u %u", &t35, &fo); rt_ad_init(&a, &ops, 0, t35, (int)fo); }
-    else if (!strcmp(cmd, "b")) { sscanf(line, "%*s %x %u", &x, &t); rt_ad_pc_byte(&a, (uint8_t)x, t); }
-    else if (!strcmp(cmd, "p")) { sscanf(line, "%*s %u", &t); rt_ad_poll(&a, t); }
+    else if (!strcmp(cmd, "b")) { sscanf(line, "%*s %x %u", &x, &t); if (t > cur_t) cur_t = t; rt_ad_pc_byte(&a, (uint8_t)x, t); }
+    else if (!strcmp(cmd, "pn")) { unsigned tnow; sscanf(line, "%*s %u", &tnow); cur_t = tnow; rt_ad_poll(&a, tnow); }       // poll with a time that may be older than a byte stamp
+    else if (!strcmp(cmd, "p")) { sscanf(line, "%*s %u", &t); cur_t = t; rt_ad_poll(&a, t); }
+    else if (!strcmp(cmd, "txmodel")) { model = 1; sscanf(line, "%*s %u %u", &char_us, &extra_us); busy_until = 0; }
     else if (!strcmp(cmd, "e")) { w = strtoull(line + 2, 0, 16); rt_ad_event(&a, (uint32_t)w, (uint32_t)(w >> 32)); }
     else if (!strcmp(cmd, "idle")) { sscanf(line, "%*s %u", &x); idle_flag = (int)x; }
     else if (!strcmp(cmd, "reset")) rt_ad_reset(&a);

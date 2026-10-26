@@ -972,3 +972,40 @@ async def button_in_status(dut):
     dut.sw2_pin.value = 1
     await ClockCycles(dut.clk, 6)
     assert not (await c.bus.status()) >> 26 & 1
+
+
+@cocotb.test(skip=BAUD < 1200)
+async def adapter_firmware_frame_is_one_transaction(dut):
+    """Regression of the bench bug of 2026-10-26 (docs/phase7b_plan.md): what the ADAPTER firmware does for one PC frame (TX_CTRL flush, N bytes into TX_FIFO, send WITHOUT append_crc, echo
+    check off, no echo on the pins as with the MAX3485 module whose /RE is tied to DE) is ONE bus frame: all N bytes back to back (start-to-start = one character time + one tick16, docs/tx_path.md), ONE DE pulse from
+    `lead` before the first start bit to `tail` after the last stop bit, no byte lost, one TX_DONE. Swept over the DE_TIMING values (units: 1/16 bit = tick16) the firmware wrote at the time
+    (16 / 16, which is one whole bit) and writes now (1 / 1)."""
+    tick = BIT_PS / 16
+    for lead, tail in ((1, 1), (16, 16)) if not SMOKE else ((16, 16),):
+        c = await new_core(dut)
+        dut.echo_mute.value = 1
+        await c.start(mode=MODE_ADAPTER, echo_off=1, lead=lead, tail=tail)
+        c.collect()
+        body = [rb() for _ in range(8 if SLOW else 12)]
+        t_cmd = get_sim_time("ps")
+        n_done0 = n_type(c.words, 6)
+        await c.bus.write(TX_CTRL, TX_FLUSH)
+        for x in body:
+            await c.bus.write(TX_FIFO, x)
+        await c.bus.write(TX_CTRL, TX_SEND)
+        await wait_for(lambda: n_type(c.words, 6) > n_done0, "TX_DONE", TX_TIMEOUT_PS)
+        sent = decode_wire(c.log, t_cmd)
+        assert bytes(x[0] for x in sent) == bytes(body), f"lead {lead} tail {tail}: wire {bytes(x[0] for x in sent).hex()}, written {bytes(body).hex()}"
+        rises = [t for t in c.log.times("rs485_de", 1) if t >= t_cmd]
+        falls = [t for t in c.log.times("rs485_de", 0) if t >= t_cmd]
+        assert len(rises) == 1 and len(falls) == 1, f"lead {lead} tail {tail}: DE edges {len(rises)} rises {len(falls)} falls (one pulse for the whole frame expected)"
+        starts = [x[1] for x in sent]
+        pitch = [b - a for a, b in zip(starts, starts[1:])]
+        assert all(abs(p - (CB * BIT_PS + tick)) <= 3 * P + 1 for p in pitch), f"lead {lead} tail {tail}: start-to-start {[round(p / BIT_PS, 4) for p in pitch]} bit times, expected {CB} + 1/16 (one tick16 between characters, docs/tx_path.md)"
+        assert lead * tick - 3 * P <= starts[0] - rises[0] <= (lead + 1) * tick + 6 * P, f"DE lead {(starts[0] - rises[0]) / tick:.2f} ticks, programmed {lead}"
+        assert tail * tick - 2 * P <= falls[0] - sent[-1][2] <= (tail + 1) * tick + 8 * P, f"DE tail {(falls[0] - sent[-1][2]) / tick:.2f} ticks, programmed {tail}"
+        await c.settle(2.0)
+        await c.stop_collect()
+        dones = events_of(c.decode(), 6)
+        assert len(dones) == 1 and dones[0].flags == 0 and dones[0].aux == len(body), f"TX_DONE {dones}"
+        assert not c.de_violations

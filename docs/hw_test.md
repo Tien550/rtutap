@@ -8,7 +8,7 @@ the DAP-Link probe (flashing rules: CLAUDE.md, `ag32-build-flash` skill).
 
 Measure with the A/B pair **disconnected** from other nodes and a scope on the transceiver's DE pin and on A/B.
 
-- [ ] DE has a pull-down (10 k … 47 k) and DI (`txd`) a pull-up on the PCB (schematic check).
+- [x] DE has a pull-down of **1 k … 5 k** (not 10 k, see section 6) and DI (`txd`) idles high (internal pull-up during reset; an external pull-up is optional) — done on the bench 2026-10-26 with 5 k; the PCB must carry it (schematic check).
 - [ ] DE during **power-on**, during the **CPU boot / FPGA configuration**, during a **reset** (NRST) and while **flashing** the logic and the firmware: stays low every time (record any glitch with amplitude and duration). This is the one thing the RTL cannot guarantee (OPEN_QUESTIONS B7).
 - [ ] DE stays low with the FPGA configured and mode = SNIFF while the host sends every TX command (`rtutap send` must be refused / ignored in SNIFF).
 - [ ] DE in LOOPBACK mode stays low.
@@ -44,7 +44,7 @@ Pins in Phase 7a were RX 25 / TX 26 / DE 27, which carry the board LEDs: see sec
 ## 6. Phase 7b: mode switches, TX idle rule, RS-485 module (pins RX 16 / TX 17 / DE 18, MODE0 21, MODE1 22, LEDs 25..28, SW2 29)
 
 Module (BOARD.md): MAX3485 module EN, VCC, RXD, TXD, GND / A, B, GND. +3.3 V -> VCC, GND -> GND, PIN_17 -> module DI (the module's driver input; check what its "RXD" label means), PIN_16 <- module RO (its "TXD"),
-PIN_18 -> EN. 3.3 V only. Remove the module's 120 ohm if the node is not at the end of the bus; if EN is high at power-up add 10 k EN -> GND. EN joins DE and /RE: no echo while transmitting (`echo_check` off).
+PIN_18 -> EN with **1 k … 5 k EN -> GND (mandatory: the AG32 pulls PIN_18 high during reset)**. 3.3 V only. Remove the module's 120 ohm if the node is not at the end of the bus. EN joins DE and /RE: no echo while transmitting (`echo_check` off).
 Switches: PIN_21 / PIN_22 to GND via jumper or switch; open = SNIFF.
 
 Logic analyzer: D0 = PIN_17 (TX, decoded 9600 8E1), D1 = PIN_18 (DE), D2 = PIN_16 (RX).
@@ -58,3 +58,19 @@ Logic analyzer: D0 = PIN_17 (TX, decoded 9600 8E1), D1 = PIN_18 (DE), D2 = PIN_1
 - [ ] Optional: jumper PIN_16 to GND during a SNIFF phase: `line_low_long ASSERTED`; removing it clears it (and one break frame line).
 - [ ] LEDs (BOARD.md): the polarity/order test (key `L`) and the mode/frame indication.
 - [ ] SW2 in LOOPBACK runs the self-test (same as `T`).
+
+### 6.1 Bench results 2026-10-26 (owner; Saleae CSV, 16 MS/s, in `docs/bench/`; analysed with `scripts/bench_analyze.py`)
+
+| File | Channels | What it shows |
+|---|---|---|
+| `2026-10-26_adapter_1.csv` | Ch1 = PIN_17 TX, Ch2 = PIN_18 DE | ADAPTER + QModMaster, no pull-down: 20 scans; 7 DE pulses of 1.355 ms per scan, one character each (`01 03 00 00 00 01 84`, parity OK, `0A` missing); lead 105-110 us, tail 104.3 us; start-to-start 1361-1367 us. One 631.5 ms DE pulse at t = 89.0 s (a reset / boot) |
+| `2026-10-26_adapter_reset_nopulldown.csv` | Ch1 = TX, Ch2 = DE | same, around a reset: DE high about 1.64 s (about 1 s reset hold + about 0.63 s boot / configuration), no TX activity |
+| `2026-10-26_adapter_reset_5k.csv` | Ch0 = TX, Ch1 = DE, Ch2 = RX | with 5 k PIN_18 -> GND: in the reset window (22.17-24.15 s) DE low, TX high, RX high; longest DE-high of the capture 1.36 ms; ADAPTER drives DE for every frame (24 of 24) and resumes after the reset |
+
+Results: (1) **IO state in reset = internal pull-up on all pins -> DE pull-down 1 k ... 5 k mandatory** (BOARD.md, OPEN_QUESTIONS B7). (2) **ADAPTER bug found and fixed in firmware** (docs/phase7b_plan.md, "ADAPTER bug"): the DE and byte pattern above was one frame per byte, a lost last byte and a DE lead / tail of 16 tick16 = one whole bit. (3) The earlier 631 ms DE pulse was a reset, not a firmware fault.
+
+### 6.2 Repeat after the fix (owner)
+
+- [ ] ADAPTER with QModMaster (PIN_22 -> GND, slave 1, read holding register addr 0, count 1): expect **8 bytes `01 03 00 00 00 01 84 0A`, ONE DE pulse per scan** of 8 x 1146 us + 7 x 6.5 us (tick16 between the characters) + lead + tail = about 9.2 ms, lead about 6.5 us (1 tick16 + a few us of the pin), tail about 6.5 us, character start-to-start 1152 us (`python scripts/bench_analyze.py <csv> --tx 0 --de 1`).
+- [ ] Fast out: pull the PIN_22 jumper while scanning -> DE never rises again, TX stays high, the current character is finished first.
+- [ ] LOOPBACK: jumper PIN_21 (PIN_22 open), close PuTTY, `.\scripts\mode_check.ps1 -Mode LOOPBACK -Log loopback.log`.

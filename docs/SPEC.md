@@ -47,8 +47,8 @@ Transceiver wiring requirement (carrier board, KiCad is the owner's job; also in
   Echo is preferred over injecting the TX bytes into the event stream because it shows what is really on the wire, including
   collisions and a bad transceiver / termination. LOOPBACK mode (internal TX → RX, transceiver disabled) is the only mode that
   does not need the echo.
-- **DE needs a pull-down resistor (10 k … 47 k) to GND on the carrier board**, and `DI` (our `txd`) a pull-up to 3V3. The AG32 pins may float (or sit at an unspecified level) while the FPGA
-  is unconfigured, during the CPU boot / configuration load and in reset; the RTL guarantees DE = 0 only once configured (every register 0 = DE off, and the pin is gated by the mode
+- **DE needs a **mandatory DE pull-down of 1 k … 5 k to GND** (measured 2026-10-26: all AG32 pins are pulled HIGH internally (30–50 kΩ) during reset and until the FPGA is configured; a 10 k pull-down gives about 0.83 V with 30 k, above the MAX3485 VIL of 0.8 V; 5 k gives about 0.47 V — docs/phase7b_plan.md, docs/bench/) on the carrier board**, and `DI` (our `txd`) a pull-up to 3V3 (the AG32 already pulls it up internally during reset: TX idles high). The AG32 pins sit at the internal pull-up level (HIGH) while the FPGA
+  is unconfigured, during the CPU boot / configuration load and in reset (about 1.6 s around a reset, measured); the RTL guarantees DE = 0 only once configured (every register 0 = DE off, and the pin is gated by the mode
   register, docs/tx_path.md section 1). With the pull-up an accidentally enabled driver puts the idle (mark) level on the bus, never a break.
 - A board whose `/RE` is tied to DE (receiver off while sending) breaks the echo: the tap cannot check its own frames, so **`echo_check` must be switched off** for it (default on; with it on the
   first character gives `echo_missing` and the frame is aborted). Prefer wiring `/RE` as required above.

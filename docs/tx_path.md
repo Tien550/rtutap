@@ -21,8 +21,8 @@ FIFO -> optional CRC append -> wait for a silent bus -> `uart_tx` + `auto_de`, w
    (`aborted`) follows.
 4. **Power-up and reset:** every register resets to 0 and 0 is the safe state (FSM IDLE, DE off, `txd` idle high, mode SNIFF, `own_tx` low, no pending event). With all registers 0 and no reset
    pulse (FPGA configuration) `de = 0`, `txd = 1`; `rst` clears everything in one clock (`de` falls at the sampling edge of the reset, no TX_DONE is emitted, a pending one is dropped).
-5. **Hardware (not in the RTL's power):** while the FPGA is unconfigured, during the CPU boot / configuration load and in reset the AG32 pins may float. **The DE line needs a pull-down
-   resistor (10 k … 47 k) to GND on the carrier board**, `/RE` stays tied low (enabled, see below) and `DI` (`txd`) gets a **pull-up** to 3V3, so that a driver enabled by accident puts the
+5. **Hardware (not in the RTL's power):** while the FPGA is unconfigured, during the CPU boot / configuration load and in reset the AG32 pins are pulled HIGH by an internal pull-up (measured; B7). **The DE line needs a **mandatory DE pull-down of 1 k … 5 k to GND** (measured 2026-10-26: all AG32 pins are pulled HIGH internally (30–50 kΩ) during reset and until the FPGA is configured; a 10 k pull-down gives about 0.83 V with 30 k, above the MAX3485 VIL of 0.8 V; 5 k gives about 0.47 V — docs/phase7b_plan.md, docs/bench/)
+   on the carrier board** (10 k … 47 k was the first assumption and is NOT enough), `/RE` stays tied low (enabled, see below) and `DI` (`txd`) gets a **pull-up** to 3V3, so that a driver enabled by accident puts the
    idle (mark) level on the bus and never a break. The state of the AG32 pins before the FPGA is configured is unknown: docs/ag32/OPEN_QUESTIONS.md B7; scope check in docs/hw_test.md.
    Phase 7 firmware: configure the DE pin as an FPGA output only after the FPGA is configured, never select ADAPTER before the TX settings are loaded.
 6. **Tests of this section:** `sniff_mode_never_drives`, `mode_switch_mid_frame`, `de_gate_fault_injection` (forces the internal DE state to 1 in SNIFF / LOOPBACK / reserved and

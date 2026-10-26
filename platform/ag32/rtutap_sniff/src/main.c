@@ -19,6 +19,10 @@
 #define CORE_CLK_HZ     100000000u
 #define SELFTEST_CYCLES 10u
 #define CYCLE_MS        200u
+// DE_TIMING is in tick16 = 1/16 bit units (docs/registers.md). The Phase 7a/7b-WIP value 0x1010 meant 16 ticks = a whole bit (104 us at 9600 baud) before and after the frame: wrong,
+// an RS-485 driver needs microseconds. 1 tick = 6.5 us at 9600 baud, 0.54 us at 115200.
+#define DE_LEAD_TICKS   1u
+#define DE_TAIL_TICKS   1u
 
 #ifndef RT_ECHO_CHECK
 #define RT_ECHO_CHECK 0                     // the MAX3485 module ties DE and /RE to one EN pin: no echo while transmitting
@@ -35,7 +39,7 @@ enum { MODE_SNIFF = 0, MODE_ADAPTER = 1, MODE_LOOPBACK = 2, MODE_NONE = 9 };
 #define LED_BIT_LOOPBACK 2
 #define LED_BIT_FRAME    3
 #ifndef LED_ACTIVE_HIGH
-#define LED_ACTIVE_HIGH  1                  // 1: a high pin lights the LED
+#define LED_ACTIVE_HIGH  0                  // the LEDs are active-low (pin low = on), measured by the owner with the LED test 2026-10-26
 #endif
 
 static int cur_mode = MODE_NONE;
@@ -174,7 +178,7 @@ static void enter_mode(int mode) {
   WR_REG(RT_BAUD_CFG, baud_inc_for(BUS_BAUD));
   WR_REG(RT_LINE_CFG, 1u);                                  // 8E1
   WR_REG(RT_TIMING, 0);                                     // automatic T1.5 / T3.5
-  WR_REG(RT_DE_TIMING, 0x1010u);                            // lead / tail = 1 bit
+  WR_REG(RT_DE_TIMING, (DE_TAIL_TICKS << 8) | DE_LEAD_TICKS); // 1/16-bit units (tick16): 1 tick = 6.5 us at 9600 baud
   WR_REG(RT_STATUS, RT_ST_EV_OVERFLOW);                     // clear the sticky overflow
   WR_REG(RT_DROP_COUNT, 0);
   // CTRL.mode only counts at switch position 00 (applied mode = SNIFF there until Phase 6); at every other position it is ignored: write the applied mode
@@ -446,9 +450,9 @@ int main(void) {
   int cand = mode, btn_raw = 0, btn_state = 0;
   uint32_t cand_t = UTIL_GetUSec(), btn_t = cand_t;
   for (;;) {
-    uint32_t now = UTIL_GetUSec();
     drain();
     service_uart_rx();
+    uint32_t now = UTIL_GetUSec();                           // AFTER the bytes were stamped (rt_ad_poll also tolerates an older value)
     if (cur_mode == MODE_ADAPTER) rt_ad_poll(&ad, now);
     con_service();
     led_update();

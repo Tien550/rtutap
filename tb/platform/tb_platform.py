@@ -76,8 +76,8 @@ class Cpu:
         raise AssertionError("event FIFO never ran empty")
 
 
-async def start(dut):
-    """reset, idle inputs, pin watchdogs. Returns (cpu, txd_bytes)."""
+async def start(dut, adapter=False):
+    """reset, idle inputs, pin watchdogs (adapter=True: no idle-level watchdog on TXD / DE, the test checks them itself). Returns (cpu, txd_bytes)."""
     cpu = Cpu(dut)
     cpu.idle()
     dut.rs485_rxd.value = 1
@@ -88,7 +88,8 @@ async def start(dut):
     dut.resetn.value = 1
     await ClockCycles(dut.clk, 6 if os.environ.get("REAL") == "1" else 80)      # the test build debounces 3 ticks of 15 clocks
     txd = []
-    cocotb.start_soon(pin_watchdog(dut))
+    if not adapter:
+        cocotb.start_soon(pin_watchdog(dut))
     cocotb.start_soon(txd_decoder(dut, txd))
     return cpu, txd
 
@@ -367,3 +368,64 @@ async def platform_window_reads_do_not_reach_core(dut):
     words = await cpu.drain()
     items, _open = decode_stream(words)
     assert [f.data for f in frames_of(items)] == [append_crc(bytes([1, 3, 0, 0, 0, 1]))] and len(events_of(items, 6)) == 1, items
+
+
+@cocotb.test()
+async def adapter_frame_through_the_window(dut):
+    """ADAPTER by the switch pins, the firmware's register sequence through the AHB window (flush, 8 bytes with the real AHB write pace, send without CRC append): the pins show ONE DE pulse and
+    the 8 bytes back to back (bench bug of 2026-10-26: 7 pulses of one byte each and the last byte missing); DE_TIMING 1 / 1 tick16"""
+    if os.environ.get("REAL") == "1":
+        return
+    cpu, txd = await start(dut, adapter=True)
+    await cpu.write(CTRL, 0)
+    await cpu.write(BAUD_CFG, baud_inc(CLK_HZ, BAUD))
+    await cpu.write(LINE_CFG, 1)
+    await cpu.write(TIMING, 0)
+    await cpu.write(DE_TIMING, (1 << 8) | 1)
+    dut.mode_sw.value = 0b01
+    await ClockCycles(dut.clk, 120)
+    await cpu.write(CTRL, ctrl(run=1, mode=MODE_SNIFF) | 8)       # echo_off; CTRL.mode is ignored with a switch at 01
+    await idle_us(dut, 3000)
+    assert st_fields(await cpu.read(STATUS)) == dict(sw_db=1, applied=1, pending=0, btn=0)
+    de_edges, tx_edges = [], []
+
+    async def watch():
+        last, last_tx = 0, 1
+        while True:
+            await RisingEdge(dut.clk)
+            v, tv = int(dut.rs485_de.value), int(dut.rs485_txd.value)
+            if v != last:
+                de_edges.append((cocotb.utils.get_sim_time("ns"), v))
+                last = v
+            if tv != last_tx:
+                tx_edges.append((cocotb.utils.get_sim_time("ns"), tv))
+                last_tx = tv
+    cocotb.start_soon(watch())
+    body = bytes([1, 3, 0, 0, 0, 1, 0x84, 0x0A])
+    await cpu.write(TX_CTRL, 8)                                   # flush
+    for b in body:
+        await cpu.write(TX_FIFO, b)
+    await cpu.write(TX_CTRL, TX_SEND)
+    words = await wait_tx_done(cpu)
+    await idle_us(dut, 1000)
+    assert bytes(txd) == body, f"TXD pin carried {bytes(txd).hex()}, written {body.hex()}"
+    assert [v for _, v in de_edges] == [1, 0], f"DE edges {de_edges}: one pulse for the whole frame expected"
+    items, _ = decode_stream(words)
+    done = events_of(items, 6)
+    assert len(done) == 1 and done[0].aux == 8 and done[0].flags == 0, done
+    # lead: DE rise -> first start bit; tail: end of the last stop bit -> DE fall (1 tick16 = 1/16 bit = 542 ns at 115200 baud; the pins are sampled per clock, 10 ns)
+    bit_ns = 1e9 / BAUD
+    lead_ns = [t for t, v in tx_edges if v == 0][0] - de_edges[0][0]
+    # the last stop bit ends at: the last start edge + 11 bits
+    chars_start = []
+    prev_end = 0
+    for t, v in tx_edges:
+        if v == 0 and t >= prev_end:
+            chars_start.append(t)
+            prev_end = t + 10.5 * bit_ns
+    assert len(chars_start) == 8, f"{len(chars_start)} start edges"
+    pitch = [b - a for a, b in zip(chars_start, chars_start[1:])]
+    assert all(abs(p - 11.0625 * bit_ns) <= 30 for p in pitch), f"start-to-start {[round(p / bit_ns, 4) for p in pitch]} bit times (back to back = 11 bits + one tick16 = 11.0625, docs/tx_path.md)"
+    tail_ns = de_edges[1][0] - (chars_start[-1] + 11 * bit_ns)
+    assert 0.5 * bit_ns / 16 <= lead_ns <= 3 * bit_ns / 16 + 100, f"DE lead {lead_ns:.0f} ns = {lead_ns / bit_ns * 16:.2f} ticks16, programmed 1"
+    assert 0 <= tail_ns <= 3 * bit_ns / 16 + 200, f"DE tail {tail_ns:.0f} ns = {tail_ns / bit_ns * 16:.2f} ticks16, programmed 1"

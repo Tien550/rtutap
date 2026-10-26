@@ -79,6 +79,43 @@ def adapter():
     print('rtutap_adapter: all tests passed')
 
 
+def realtime_frame(n_bytes=8, lead_tail_us=209, loop_us=23, byte_gap=CHAR_US, seed=1):
+    """Replays main.c at real UART0 timing: `n_bytes` bytes of ONE PC frame 1146 us apart (the DAP-Link keeps a PC write contiguous, docs/phase7b_dlcheck.md), the main loop
+    iterating every ~loop_us, taking `now` at the top of the iteration and stamping the bytes it reads a few us later (exactly the order in main.c), the transmitter busy for
+    lead + n * 1146 + tail after every hand-over. Returns the hand-overs [(t, bytes)] and the statistics line."""
+    import random
+    rnd = random.Random(seed)
+    exe = build('ad_cli.c', 'rtutap_adapter.c')
+    frame = bytes([1, 3, 0, 0, 0, 1, 0x84, 0x0A][:n_bytes]) if n_bytes <= 8 else bytes(range(n_bytes))
+    arrivals = [(10_000 + i * byte_gap, frame[i]) for i in range(len(frame))]
+    cmds = ['cfg 4010 0', f'txmodel {CHAR_US} {lead_tail_us}']
+    t, k = 0, 0
+    while t < arrivals[-1][0] + 30_000:
+        now = t                                          # main(): uint32_t now = UTIL_GetUSec(); ... at the top of the iteration
+        stamp = t + 6 + rnd.randrange(8)                 # ... then drain() and service_uart_rx(): the bytes are stamped later than `now`
+        while k < len(arrivals) and arrivals[k][0] <= stamp:
+            cmds.append(f'b {arrivals[k][1]:02x} {stamp}')
+            k += 1
+        cmds.append(f'pn {now}')
+        t += loop_us + rnd.randrange(8)
+    out = run(exe, chr(10).join(cmds) + chr(10))
+    tx = [(int(out[i].split()[1]), bytes(int(x, 16) for x in out[i + 1].split()[2:])) for i in range(len(out)) if out[i].startswith('AT ')]
+    return frame, tx, out[-1]
+
+
+def adapter_realtime():
+    """regression of the bench bug of 2026-10-26: a multi-byte PC frame must reach the transmitter as ONE frame (docs/phase7b_plan.md)"""
+    for n in (2, 8, 25, 100, 256):
+        for seed in range(6):
+            frame, tx, stats = realtime_frame(n, seed=seed)
+            assert len(tx) == 1 and tx[0][1] == frame, f'{n} bytes, seed {seed}: {len(tx)} hand-overs {[(t, b.hex()) for t, b in tx]}  {stats}'
+            assert 'dropped_frames=0' in stats and 'dropped_bytes=0' in stats, stats
+            t_last_byte = 10_000 + (n - 1) * CHAR_US
+            assert tx[0][0] - t_last_byte >= 4010 - 40, f'frame handed over {tx[0][0] - t_last_byte} us after the last byte, t3.5 is 4010 us'
+    # two frames separated by more than t3.5 stay two frames, a pend + a new frame while the transmitter is busy are not lost either (the queue holds one)
+    print('rtutap_adapter real-time: all tests passed')
+
+
 # ------------------------------------------------------------------------------------------------------------------------------------------ self-test
 def selftest_stream(cycles=10, rsp_us=20_320, bad_every=5, tamper=None):
     """what the core reports for the firmware's schedule: own frames, TX_DONE (end of the last stop bit), response rsp_us after the request EOF"""
@@ -156,4 +193,5 @@ def selftest():
 
 if __name__ == '__main__':
     adapter()
+    adapter_realtime()
     selftest()

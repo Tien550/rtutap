@@ -176,3 +176,27 @@ Mutants of the platform wrapper (`make mutate-platform`):
 ### Board checks (docs/hw_test.md §6)
 - **SNIFF (switches open = 11):** done on the board: banner, `== mode SNIFF`, `?` shows switch 3 / applied mode 0 / STATUS 0x00700008 (run, bus_idle, switch 11), junk bytes from the PC change nothing (`scripts/mode_check.ps1 -Mode SNIFF`).
 - **LOOPBACK and ADAPTER need a jumper on the switch pins** (LOOPBACK: PIN_21 to GND, ADAPTER: PIN_22 to GND) and for ADAPTER a bus partner: **not done yet** (see the report). The logic-analyzer checks of §6 are the owner's.
+
+## Bench findings of 2026-10-26 and their fixes
+
+Evidence: `docs/bench/*.csv` (owner), `scripts/bench_analyze.py` (decodes TX 9600 8E1, lists DE pulses, lead, tail, spacing); numbers in docs/hw_test.md §6.1.
+
+### 1. LEDs (step 2 closed)
+Active-low (pin low = LED on), confirmed by the 10-step LEDTEST; map in BOARD.md (B4a closed). `LED_ACTIVE_HIGH` is 0 in `main.c`; mode LEDs PIN_25 / 26 / 27 (SNIFF / ADAPTER / LOOPBACK), frame LED PIN_28.
+
+### 2. Reset / boot DE hazard (hardware)
+All pins are pulled high internally in reset and until the FPGA is configured: without a pull-down DE was high about 1.64 s around a reset (this also explains the 631 ms pulse seen earlier). With 5 k PIN_18 -> GND: DE low, TX high, RX high through the reset window. **A 1 k ... 5 k DE pull-down is mandatory** (10 k gives 0.83 V with a 30 k pull-up, above the MAX3485 VIL 0.8 V); written into BOARD.md, hw_test.md, SPEC.md, tx_path.md, OPEN_QUESTIONS B7. DE safety = `make prove-de` (configured) + the pull-down (reset / boot). PIN_21 / PIN_22 read 11 = SNIFF in reset (good; never pull them down).
+
+### 3. ADAPTER bug: root cause (firmware, not RTL)
+Findings in all three captures (64 frames): (a) 7 DE pulses per scan, one character each; (b) `0A` missing in 64 of 64; (c) character start-to-start 1361-1367 us instead of 1146; (d) DE lead 105-110 us and tail 104.3 us.
+
+- **(a), (c) and (b), one cause: a time-ordering bug in the firmware loop.** `main.c` read `now = UTIL_GetUSec()` at the top of the loop iteration, then `drain()` and `service_uart_rx()` stamped the bytes it read from UART0 with a LATER clock reading (`last_us`), then `rt_ad_poll(&ad, now)` computed `(uint32_t)(now - last_us)`: whenever a byte arrived in that iteration the difference is negative, i.e. about 4.29e9 as unsigned, which is >= t3.5 (4010 us): **the frame was declared finished at once, after every single byte.** Each byte was therefore handed to the transmitter as a 1-byte frame (own DE pulse: lead + 1146 us character + tail; period = 1146 + 2 x 104.3 + a few us = 1361-1367 us, matches (a) and (c)). The transmitter (1360 us per byte) is slower than the PC (1146 us per byte), so a byte waits in the one-frame queue; the 8th byte arrived while the 7th still waited, the queue was full and the 8th was **dropped** (`frames_dropped`), which is (b) and why it is exactly the last one, 64 of 64.
+- **Evidence:** a host model of `main.c` at real timing (`replay` in `platform/ag32/rtutap_sniff/test/test_adapter_selftest.py`, `realtime_frame()`: bytes 1146 us apart, loop of about 23 us, `now` taken before the bytes are stamped, transmitter busy for 209 + n x 1146 us) reproduces the bench exactly on the old code: hand-overs `01 03 00 00 00 01 84`, spacing 1360 +- 5 us, `dropped_frames=1`. The same test failed even for 2-byte frames. It passed the earlier unit tests because those called the adapter with consistent timestamps.
+- **RTL is fine, proved with the firmware's exact register sequence:** `adapter_firmware_frame_is_one_transaction` (tb/rtutap_core: flush, N bytes, send without CRC append, echo off, no echo on the pins, DE_TIMING 1/1 and 16/16): one DE pulse, N bytes, start-to-start = one character + one tick16 (docs/tx_path.md), lead / tail as programmed, one TX_DONE. And through the AHB window at the pins (`adapter_frame_through_the_window`, tb/platform): ADAPTER by the switch pins, 8 bytes, one DE pulse, TXD pitch 11.0625 bit.
+- **Fix:** `rt_ad_poll()` treats a stamp newer than `now` as zero elapsed time (signed difference); `main.c` takes the time after the bytes are stamped. Regression: `adapter_realtime()` (2, 8, 25, 100, 256 bytes x 6 loop jitters: exactly ONE hand-over with all bytes, none dropped, handed over >= t3.5 after the last byte); it fails on the old code and passes now.
+
+### 4. DE lead / tail: units
+`DE_TIMING` = `[7:0]` lead, `[15:8]` tail in **tick16 = 1/16 bit** (docs/registers.md). The firmware wrote `0x1010` = 16 ticks = one whole bit = 104.2 us at 9600 baud (measured 105-110 and 104.3 us) - the comment said "1 bit" but a bit is the wrong size for a driver enable (the reset default is lead 1, tail 0). Now `DE_LEAD_TICKS = DE_TAIL_TICKS = 1` (6.5 us at 9600 baud, 0.54 us at 115200); `DE_TIMING` is a register-level fact, not an RTL bug (RTL tests sweep 1/1 and 16/16). The MAX3485 enable / disable times are still B8 (owner): raise the constants if the first bit is distorted.
+
+### 5. Gates after the fix
+No RTL changed. Re-run after the fix: `make test` **92 passed + host 1 passed**, `make lint` OK (26 files + platform_top), `make prove-de` all PROVEN incl. non-vacuity, no new mutation run needed for the RTL modules (rtl/ untouched); the firmware logic has its PC tests (`adapter`, `adapter_realtime`, `selftest`, `fmt`) in `make test`. The firmware was re-flashed through the skill (guard OK).

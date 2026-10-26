@@ -27,7 +27,10 @@ void rt_ad_pc_byte(rt_adapter_t *a, uint8_t b, uint32_t now_us) {
 }
 
 void rt_ad_poll(rt_adapter_t *a, uint32_t now_us) {
-  if (a->cur_n && (uint32_t)(now_us - a->last_us) >= a->t35_us) {
+  // `now_us` may be OLDER than the stamp of the last byte (the caller reads the clock, then reads UART0 and stamps the bytes): that is zero elapsed time, not 2^32 - x.
+  // The unsigned subtraction used to turn it into a huge value, every byte then ended its own frame (bench bug of 2026-10-26, docs/phase7b_plan.md).
+  int32_t elapsed = (int32_t)(now_us - a->last_us);
+  if (a->cur_n && elapsed >= 0 && (uint32_t)elapsed >= a->t35_us) {
     if (!a->pend_n) {
       for (unsigned i = 0; i < a->cur_n; i++) a->pend[i] = a->cur[i];
       a->pend_n = a->cur_n;
