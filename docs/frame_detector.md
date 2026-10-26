@@ -161,7 +161,7 @@ The native Supra run of the Phase 1–4 design (docs/synth_native.md) put the wo
 ## Mutation check (`make mutate-frame_detector`)
 
 99 damaged copies of the RTL (90 from Phase 3 + 9 for the cold-start rule `quiet`, Phase 4), each built into the testbench of the profile that must catch it (`char`: 12 MHz / 19200 baud; `fixed`: 12 MHz / 38400 baud; `volume`: 12 MHz / 115200, 4094 … 4100-byte frames), the
-unmodified RTL through the same path first for each profile; **99/99 caught** (wall 927 s with 6 workers inside `make test-full`, 562 s for the first 90 alone). A mutant only counts if a cocotb test failed (a build error aborts the check). Survivors found while the
+unmodified RTL through the same path first for each profile; **101/101 caught** (complete run of 2026-10-26: wall 1218 s with 6 workers inside `make test-full`; the earlier figure was 99/99, wall 927 s, 562 s for the first 90 alone). A mutant only counts if a cocotb test failed (a build error aborts the check). Survivors found while the
 tests were written, fixed by strengthening the tests (the mutants were not changed): `crc_skips_bytes_with_errors` (no frame with errors had a valid CRC: the error frame now has a good CRC and must show
 crc_ok = 1 together with the flags), `overflow_counted_outside_frames` (the drop pulse in the `valid` clock of a frame's first character must not count), and earlier: `eof_decided_while_receiving` was a real RTL bug
 found by `config_changes` (a relatched, smaller t3.5 split the frame in the middle of the next character). `RTUTAP_ONLY_MUTANTS=name,name make mutate-frame_detector` re-checks selected mutants.

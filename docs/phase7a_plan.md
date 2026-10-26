@@ -49,7 +49,7 @@ bytes on PIN_26 = register writes, own_tx on every character, TX_DONE counts 8/7
 `line_low_long` follows the pin and a held-low line gives one break frame, no spurious frame with the pin idle, nothing transmitted in SNIFF). Plus `test_firmware_formatter` (the firmware's `rtutap_fmt.c` built on the PC with
 ASan/UBSan against golden lines: frames, ERR flags, TX_DONE flags, OVERFLOW, stream errors, TS rollover, > 256-byte frames, restart).
 
-Mutation check (`make mutate-platform`, wall 250 s): **20/20 caught**. Not covered by a mutant (and so by nothing in simulation): the reset synchronizer's release timing (async assert / sync release is identical in a cycle simulation) —
+Mutation check (`make mutate-platform`, wall 250 s): **20/20 caught** (Phase 7a figure; the wrapper has 34 mutants since Phase 7b, 34/34 caught in the complete run of 2026-10-26, wall 1312 s). Not covered by a mutant (and so by nothing in simulation): the reset synchronizer's release timing (async assert / sync release is identical in a cycle simulation) —
 it is covered by the timing analysis of the real flow only.
 
 | Mutant (wrapper) | Caught by |
