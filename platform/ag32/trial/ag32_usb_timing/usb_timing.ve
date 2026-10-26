@@ -1,0 +1,10 @@
+SYSCLK 100
+HSECLK 8
+
+# Console UART0 (DAP-Link COM17): LQFP-48 pins 31 (RXD) / 30 (TXD)
+UART0_UARTRXD PIN_31
+UART0_UARTTXD PIN_30
+
+# USB device (full speed): the PHY clock is the 60 MHz PLL output 1 of the generated top. DM / DP of the LQFP-48 chip are PIN_32 / PIN_33 (datasheet via the owner, docs/ag32/BOARD.md):
+# fixed-function pads, deliberately NOT assigned to anything else here. The SDK tool only reserves the LQFP-100 numbers PIN_70 / PIN_71 (gen_vlog:656-657).
+USB0 device

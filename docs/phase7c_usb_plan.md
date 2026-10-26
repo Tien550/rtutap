@@ -148,3 +148,36 @@ the COM port must return with the same number.
 
 Risks, honestly: (1) the ZLP / packetization behaviour of `usbser` and of QModMaster's Qt serial layer is **[U]** until step A; the rule has two independent fallbacks (short packet, timeout) but T_idle needs the measurement; (2) the flash unique ID access (XIP code running while the flash controller executes a read command) is **[U]**, hence the read-only test first; (3) the new
 60 MHz clock may change the placement and cost 3-6 MHz of Fmax like the Phase 7b design did (gates are re-checked, nothing assumed); (4) USB enumeration during the reset window may confuse the host (cosmetic, §1); (5) the VBUS / supply ORing of the board is still unknown.
+
+## Owner decisions of 2026-10-26 (answers to D1-D8)
+
+D1 approved **with a condition**: add a byte-by-byte writer test; if the short-packet rule splits that frame, switch to "frame ends after >= 3 ms with no new byte, regardless of packet size" (measure first, tune), keep the lossless NAK back-pressure. D2 approved as written. D3 approved. **D4 (unique ID) approved with conditions:** read the source and confirm
+`FLASH_GetUniqueID` never erases / programs; prefer reading the UID address directly without unlock; if unlock is required: read once at boot, `FLASH_Lock` immediately, and add an explicit narrow exception to CLAUDE.md (no other flash-controller writes). D5 (VID/PID) approved. D6 (gates) approved. D7 approved plus: byte-by-byte writer, unplug / replug while running,
+reset the board while the host tool holds the port. D8 approved: after Part A is committed the owner may hand the host-tool list (task list at the end of this document) to Antigravity (host/ only, no commits). Order: host-timing measurement, report, then implement.
+
+## Results — step A, host-timing measurement (2026-10-26)
+
+Tool chain: trial firmware `platform/ag32/trial/ag32_usb_timing` (logs every USB OUT packet with a microsecond timestamp and its byte count; a burst ends after 30 ms of silence and is reported as one text line over the CDC and on UART0), PC side `scripts/usb_timing.py`
+(pyserial, one `write()` per case; loads: none / CPU burners on every core + disk copy / HIGH-priority burners), reports in `docs/bench/2026-10-26_usb_timing_{idle,load,hostile}.md`; the Phase 6 tool measured through `scripts/usb_timing_uart.py` (UART0 log while `rtutap send` owns the CDC port).
+Host: Windows 11, `usbser`, Python 3.11 pyserial. The device timestamps come from the CPU (`UTIL_GetUSec`, accuracy a few microseconds: the main loop does not print or block).
+
+| Case (20 reps each, three load levels) | Result |
+|---|---|
+| single `write()` of 1, 2, 8, 25, 63 bytes | exactly **1 packet** of N bytes |
+| single `write()` of 64, 128, 192, 256 bytes (multiples of 64) | 1, 2, 3, 4 packets of 64 bytes and **no zero-length packet at all** (ZLP count 0 in every burst): **`usbser` does not terminate such a write with a ZLP**; only the idle timeout can end the frame |
+| single `write()` of 65 ... 255 bytes | packets 64 + remainder; the gap between packets of one write is **70-254 us** (mean 80-170 us); never close to 1 ms: the packets of one write go out back to back inside a USB frame |
+| **byte-by-byte writer** (one `write()` per byte, 8 / 25 / 64 / 100 / 256 bytes) | N packets of **1 byte each**, mean gap **70 us**, **max 500 us** (idle), 317 us (load), 372 us (hostile load) — **the short-packet rule would turn this single frame into N frames**: the condition of D1 is met |
+| frame written in two halves with a pause of 0 / 0.5 / 2 / 10 ms | two packets with exactly that gap (+ 100-200 us): the host adds no delay and no quantisation to 1 ms |
+| load: CPU burners on all cores + disk copy; hostile: HIGH-priority burners | **no effect on any gap** (largest gap inside a frame 372 us); about 500 bursts per load level were all received completely, data checked by XOR / count |
+| Phase 6 tool `rtutap send` (35 sends: 25 x FC3, 10 x FC6, 9600 8E1 and 115200 8N1 line codings) | 35 bursts, each **1 packet of 8 bytes**, no ZLP, no extra packets |
+
+**Conclusions.**
+1. **The short-packet rule is rejected** (D1's condition): a byte-by-byte writer is one frame for the application but N short packets for the device. The 64-byte-multiple case has no ZLP either, so the "ZLP or timeout" branch reduces to the timeout.
+2. **New framing rule (replaces plan §2.2 points 1-2): a frame ends when no new byte has arrived for T_idle, regardless of packet sizes; it also ends at 256 bytes.** The inter-packet gap inside one application write was at most **0.5 ms** (idle PC), **0.37 ms under the hostile load** and 0.25 ms for multi-packet single writes, so
+   **T_idle = 3 ms keeps a margin of 6x to the worst measured gap** (in a 1 ms USB frame schedule 3 ms is three frames). The cost is 3 ms of added latency per frame, small against the bus frame time (9.2 ms at 9600 baud with 8 bytes) and the Modbus timeouts. QModMaster (Qt) still has to be measured (open item: owner run, below); if it shows a larger gap the value is tuned.
+3. **Side effects of the rule (documented limits):** a frame written in two `write()` calls less than 3 ms apart is ONE frame (an app that splits an ADU into halves is tolerated; 10 ms apart it is two frames, like on any adapter). Two *separate* requests written less than 3 ms apart are merged — only a pipelining master can do that
+   (a master waits for the response; the shortest bus cycle is 8 request + 5 response characters = 14.9 ms at 9600 baud and a Modbus master never sends before the response / timeout). With the lossless NAK back-pressure a full queue delays the host's writes and the frames that arrive together after the delay can merge: **an application that streams
+   requests faster than the bus can carry them (pipelining) is outside the contract**; the queue holds 8 frames, so a master that stays within 8 outstanding frames never sees back-pressure.
+4. The frame is committed to the bus only when complete, as before, so the bus waveform never depends on USB timing.
+5. **Open:** QModMaster timing (owner: scan with QModMaster on the CDC port, the trial logs on UART0, `scripts/usb_timing_uart.py --seconds 60` reads it); the D7 unplug / replug and reset-while-open tests belong to the integrated firmware.
+
