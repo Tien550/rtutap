@@ -29,7 +29,7 @@ rtutap replay examples/selftest_capture.log \
 ```
 
 **Expected Result:**
-- Decodes 16 frames (8 requests, 8 responses, 1 deliberate bad CRC).
+- Decodes 16 frames: 8 requests, 7 good responses and 1 deliberate bad-CRC frame (a CRC-BAD frame is counted under `CRC Err` only, not as a request or response).
 - Response times measured at ~20.32 ms.
 - Summary table displays per-slave statistics (requests, responses, CRC errors) and bus utilization.
 

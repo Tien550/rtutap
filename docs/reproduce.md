@@ -91,7 +91,9 @@ All timing measurements were captured at 16 MS/s with a Saleae logic analyzer on
   cd platform/ag32/rtutap_sniff
   .\build.ps1 -Logic
   ```
-- **Three-seed gate run and log location:** `.\platformg32tutap_sniffun_synth.ps1 -Seeds 666,1,2` (build only, never flashes); the summary and the Supra reports are written to `platform/ag32/rtutap_sniff/build_logs/` (`summary.txt`, `supra_pnr_seed*.log`, `map_core.log`; not tracked).
+- **Three-seed gate run and log location:** `.\platformg32
+tutap_sniff
+un_synth.ps1 -Seeds 666,1,2` (build only, never flashes); the summary and the Supra reports are written to `platform/ag32/rtutap_sniff/build_logs/` (`summary.txt`, `supra_pnr_seed*.log`, `map_core.log`; not tracked).
 
 ---
 
@@ -174,5 +176,5 @@ All timing measurements were captured at 16 MS/s with a Saleae logic analyzer on
   ```bash
   rtutap replay examples/selftest_capture.log
   ```
-- **Output:** Decodes 16 frames in the excerpt, 8 requests, 8 responses, 1 bad CRC, response time avg = 20.32 ms.
+- **Output:** Decodes 16 frames in the excerpt: 8 requests, 7 good responses, 1 bad-CRC frame (counted under `CRC Err` only), response time avg = 20.32 ms.
 

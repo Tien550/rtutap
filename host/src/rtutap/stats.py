@@ -92,25 +92,25 @@ class SessionStats:
         st = self.get_slave(frame.slave)
         st.frames_seen += 1
 
-        if frame.direction == Direction.REQ or (frame.direction == Direction.TX and frame.response_time_ms is None):
-            st.requests += 1
-        elif frame.direction == Direction.RSP or (frame.direction == Direction.TX and frame.response_time_ms is not None):
-            st.responses += 1
-
         if not frame.crc_ok:
             st.crc_errors += 1
+        else:
+            if frame.direction == Direction.REQ or (frame.direction == Direction.TX and frame.response_time_ms is None):
+                st.requests += 1
+            elif frame.direction == Direction.RSP or (frame.direction == Direction.TX and frame.response_time_ms is not None):
+                st.responses += 1
 
-        # Exception check: fc has bit 7 set (>= 0x80) or summary indicates exception
-        if frame.fc >= 0x80 or "Exception" in frame.summary or (frame.pdu and getattr(frame.pdu, "is_exception", False)):
-            st.exceptions += 1
+            # Exception check: fc has bit 7 set (>= 0x80) or summary indicates exception
+            if frame.fc >= 0x80 or "Exception" in frame.summary or (frame.pdu and getattr(frame.pdu, "is_exception", False)):
+                st.exceptions += 1
+
+            if frame.response_time_ms is not None:
+                st.response_times_ms.append(frame.response_time_ms)
 
         # Check gap violation
         has_gap = any("gap" in w.lower() for w in frame.warnings)
         if has_gap:
             st.gap_violations += 1
-
-        if frame.response_time_ms is not None:
-            st.response_times_ms.append(frame.response_time_ms)
 
         # Check warnings on frame
         for w in frame.warnings:

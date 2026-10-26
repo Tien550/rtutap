@@ -89,6 +89,8 @@ def test_session_stats_recording(tmp_path: Path):
     # Check slave 2
     st2 = stats.slaves[2]
     assert st2.frames_seen == 1
+    assert st2.requests == 0
+    assert st2.responses == 0
     assert st2.crc_errors == 1
     assert st2.gap_violations == 1
 
@@ -111,4 +113,56 @@ def test_session_stats_recording(tmp_path: Path):
     loaded = json.loads(json_path.read_text(encoding="utf-8"))
     assert loaded["total_frames"] == 3
     assert loaded["line_low_long_episodes"] == 1
+
+
+def test_bad_crc_not_counted_as_request_or_response():
+    """Verify that frames with CRC=BAD are not counted as requests or responses.
+
+    Exact scenario: 22 frames in a loopback session (10 requests, 10 responses,
+    2 bad-CRC frames). Reqs must be 10 (not 12), Rsps must be 10, CRC Err must be 2.
+    """
+    stats = SessionStats(baud=9600, parity="E", stopbits=1)
+
+    # 10 Request frames (CRC OK)
+    for i in range(10):
+        req = ModbusFrame(
+            data=bytes.fromhex("010300000001840A"),
+            sof_us=i * 200_000,
+            eof_us=i * 200_000 + 8_000,
+            crc_ok=True,
+            direction=Direction.REQ,
+            pdu=decode_pdu(bytes.fromhex("0300000001"), is_response=False),
+        )
+        stats.record_frame(req)
+
+    # 10 Response frames (CRC OK, with response_time)
+    for i in range(10):
+        rsp = ModbusFrame(
+            data=bytes.fromhex("0103021234B533"),
+            sof_us=i * 200_000 + 20_000,
+            eof_us=i * 200_000 + 27_000,
+            crc_ok=True,
+            direction=Direction.RSP,
+            pdu=decode_pdu(bytes.fromhex("03021234"), is_response=True),
+            response_time_us=20_000,
+        )
+        stats.record_frame(rsp)
+
+    # 2 Corrupted frames (CRC BAD)
+    for i in range(2):
+        corrupted = ModbusFrame(
+            data=bytes.fromhex("0103021234DEAD"),
+            sof_us=2_000_000 + i * 100_000,
+            eof_us=2_000_000 + i * 100_000 + 7_000,
+            crc_ok=False,
+            direction=Direction.TX,
+        )
+        stats.record_frame(corrupted)
+
+    assert stats.total_frames == 22
+    st1 = stats.slaves[1]
+    assert st1.frames_seen == 22
+    assert st1.requests == 10
+    assert st1.responses == 10
+    assert st1.crc_errors == 2
 
