@@ -58,9 +58,9 @@ Operating modes are selected via physical carrier board pins with internal pull-
 | LED0 | PIN_25 | SNIFF mode applied |
 | LED1 | PIN_26 | ADAPTER mode applied (dark for 300 ms after a dropped frame, 100 ms after a back-pressure episode; blinks at 5 Hz while the host's line coding is refused) |
 | LED2 | PIN_27 | LOOPBACK mode applied |
-| LED3 | PIN_28 | Frame / activity (40 ms pulse per frame); also the **error LED** after a failed self-test |
+| LED3 | PIN_28 | Frame / activity (40 ms pulse per frame) |
 
-**LOOPBACK self-test verdict (no PC needed; started by `T` or SW2):** PASS = all four LEDs blink together 3 times (400 ms on / 400 ms off), then the normal mode display resumes. FAIL = LED3 stays solid until the next self-test, a press of SW2, or a mode change.
+**LOOPBACK self-test verdict (no PC needed; started by `T` or SW2):** PASS = all four LEDs blink together 3 times (400 ms on / 400 ms off), FAIL = all four LEDs blink together ONCE; then the normal mode display resumes in both cases. The verdict is the judge's own result (`rt_st_result`), nothing else sets it. Service key `F` runs a real self-test with an injected fault (the wrong-CRC frame is sent with a valid CRC), which must end in FAIL: it checks the whole verdict path.
 
 ### Safety Rules
 1. **Hardware-Enforced Pin Gating:** `rs485_de = de_core & (mode_eff == ADAPTER)` and `rs485_txd = tx_txd | (mode_eff != ADAPTER)`. Formally verified for all possible states by `make prove-de`.

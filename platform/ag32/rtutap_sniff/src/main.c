@@ -211,12 +211,10 @@ static void uart0_set_baud(uint32_t baud) { uart0_set_format(baud, LCR_8N1); }
 static uint8_t led_shadow = 0xFF;
 static uint32_t led_frame_until, drop_led_until;
 static int led_frame_on;
-// Self-test verdict on the LEDs (field triage without a PC, rtutap_selftest.h): PASS = all four LEDs blink together 3 times (400 ms on / 400 ms off), then the mode display resumes;
-// FAIL = the error LED stays solid until the next self-test, a press of SW2 or a mode change. The error LED is the frame / activity LED (LED_BIT_ERROR).
-enum { VD_NONE = 0, VD_PASS = 1, VD_FAIL = 2 };
-static int vd_state;
+// Self-test verdict on the LEDs (field triage without a PC, rtutap_selftest.h): the verdict comes ONLY from rt_st_result() via rt_vd_from_result().
+// PASS = all four LEDs blink together 3 times, FAIL = all four blink once (400 ms on / 400 ms off each); then the mode display resumes.
+static int vd_state;                                       // RT_VD_NONE / PASS / FAIL
 static uint32_t vd_t0;
-#define LED_BIT_ERROR LED_BIT_FRAME
 
 static void led_write(uint8_t lit) {
   uint8_t pins = LED_ACTIVE_HIGH ? (uint8_t)(lit & 0xFu) : (uint8_t)(~lit & 0xFu);
@@ -234,8 +232,7 @@ static void led_update(void) {
   }
   else if (cur_mode == MODE_LOOPBACK) lit |= 1u << LED_BIT_LOOPBACK;
   if (led_frame_on) lit |= 1u << LED_BIT_FRAME;
-  if (vd_state == VD_PASS) { uint8_t o; if (rt_vd_pass_pattern(now - vd_t0, &o)) lit = o; else vd_state = VD_NONE; }     // the blink replaces the mode display while it runs
-  else if (vd_state == VD_FAIL) lit |= 1u << LED_BIT_ERROR;
+  if (vd_state != RT_VD_NONE) { uint8_t o; if (rt_vd_pattern(vd_state, now - vd_t0, &o)) lit = o; else vd_state = RT_VD_NONE; }     // the blink replaces the mode display while it runs
   led_write(lit);
 }
 
@@ -350,7 +347,7 @@ static void print_banner(void) {
 static void enter_mode(int mode) {
   static const rt_ad_ops_t ops = { ad_tx_frame, ad_tx_idle, ad_to_pc };
   cur_mode = mode;
-  vd_state = VD_NONE;
+  vd_state = RT_VD_NONE;
 #if RT_LINK_USB
   lc_rejected = 0;
   if (mode == MODE_ADAPTER && lc_host_valid) {              // the host's last SET_LINE_CODING (sent when it opened the port, maybe in another mode) is the ADAPTER's bus configuration
@@ -642,12 +639,13 @@ static int send_frame(const uint8_t *p, unsigned n, int append_crc) {
   return 1;
 }
 
-static void run_selftest(void) {
+static void run_selftest(int inject_fault) {
   char res[200];
   uint32_t base_errors = fmt.stream_errors + fmt.overflow_events, base_drop = con_dropped_lines;
   static const rt_buscfg_t def = RT_BUSCFG_DEFAULT;
   if (!rt_buscfg_equal(&bus_cfg, &def)) { con_line("SELFTEST SKIPPED: the timing checks need the default bus configuration 9600 8E1 (`@CFG 9600 E 1`)"); return; }
-  vd_state = VD_NONE;
+  vd_state = RT_VD_NONE;
+  if (inject_fault) con_line("SELFTEST FAULT INJECTION: the wrong-CRC frame is sent with a VALID CRC, the judge must report FAIL");
   con_line("SELFTEST start (LOOPBACK, 10 cycles: request, response after 20 ms, every 5th cycle a frame with a wrong CRC)");
   rt_st_begin(&st, SELFTEST_CYCLES);
   tx_done_seen = fmt.tx_done;
@@ -658,7 +656,7 @@ static void run_selftest(void) {
     if (send_frame(RT_ST_REQ, sizeof RT_ST_REQ, 1)) {
       pump(RT_ST_RESPONSE_DELAY_MS);
       send_frame(RT_ST_RESP, sizeof RT_ST_RESP, 1);
-      if (i % RT_ST_BAD_EVERY == RT_ST_BAD_EVERY - 1u) { pump(RT_ST_RESPONSE_DELAY_MS); send_frame(RT_ST_BAD, sizeof RT_ST_BAD, 0); }
+      if (i % RT_ST_BAD_EVERY == RT_ST_BAD_EVERY - 1u) { pump(RT_ST_RESPONSE_DELAY_MS); send_frame(RT_ST_BAD, sizeof RT_ST_BAD, inject_fault); }
     }
     uint32_t used = UTIL_GetMSec() - c0;
     pump(used < CYCLE_MS ? CYCLE_MS - used : 1u);
@@ -666,7 +664,7 @@ static void run_selftest(void) {
   pump(30);
   st.extra_errors = (fmt.stream_errors + fmt.overflow_events - base_errors) + (con_dropped_lines - base_drop);
   st_active = 0;
-  vd_state = rt_st_result(&st, res, sizeof res) ? VD_PASS : VD_FAIL;
+  vd_state = rt_vd_from_result(rt_st_result(&st, res, sizeof res));
   vd_t0 = UTIL_GetUSec();
   con_line(res);
 }
@@ -853,7 +851,7 @@ int main(void) {
 
     int raw = (sr & RT_ST_BTN) ? 1 : 0;                      // SW2, debounced 30 ms; a press in LOOPBACK = key 'T'
     if (raw != btn_raw) { btn_raw = raw; btn_t = now; }
-    else if (raw != btn_state && (uint32_t)(now - btn_t) >= 30000u) { btn_state = raw; if (raw) vd_state = VD_NONE; if (raw && cur_mode == MODE_LOOPBACK) pending_key = 'T'; }
+    else if (raw != btn_state && (uint32_t)(now - btn_t) >= 30000u) { btn_state = raw; if (raw) vd_state = RT_VD_NONE; if (raw && cur_mode == MODE_LOOPBACK) pending_key = 'T'; }
 
 #if RT_LINK_USB
     if (cfg_req_pending) {                                   // `@CFG` (SNIFF / LOOPBACK): new bus configuration, the core restarts with it
@@ -876,9 +874,9 @@ int main(void) {
       pending_key = 0;
       if (k == '?') print_status();
       else if (cur_mode == MODE_LOOPBACK) {
-        if (k == 'T' || k == 't') run_selftest();
+        if (k == 'T' || k == 't') run_selftest(0);
         else if (k == 'L') led_test();
-        else if (k == 'F') { vd_state = VD_FAIL; con_line("SELFTEST FORCED FAIL display (LED check of the verdict only; no test was run)"); }
+        else if (k == 'F') run_selftest(1);                 // real self-test with an injected fault: must end FAIL (checks the whole verdict path, not only the display)
 #if !RT_LINK_USB
         else if (k == 'B') baud_sweep();
         else if (k == 'D') dlcheck();

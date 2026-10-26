@@ -88,9 +88,12 @@ int rt_st_result(const rt_selftest_t *st, char *line, size_t size) {
   return ok;
 }
 
-int rt_vd_pass_pattern(uint32_t elapsed_us, uint8_t *lit) {
+int rt_vd_from_result(int st_result) { return st_result ? RT_VD_PASS : RT_VD_FAIL; }
+
+int rt_vd_pattern(int verdict, uint32_t elapsed_us, uint8_t *lit) {
+  uint32_t blinks = verdict == RT_VD_PASS ? RT_VD_PASS_BLINKS : verdict == RT_VD_FAIL ? RT_VD_FAIL_BLINKS : 0u;
   uint32_t phase = elapsed_us / RT_VD_HALF_US;
-  if (phase >= 2u * RT_VD_BLINKS) return 0;
+  if (phase >= 2u * blinks) return 0;
   *lit = (phase % 2u == 0u) ? 0xFu : 0x0u;
   return 1;
 }

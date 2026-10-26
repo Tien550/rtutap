@@ -1,4 +1,4 @@
-// Host harness of rtutap_selftest.c: "<hex64 event word>" per line on stdin -> the formatter -> the self-test judge. Prints the frame lines, then the verdict line.
+// Host harness of rtutap_selftest.c: "<hex64 event word>" per line on stdin -> the formatter -> the self-test judge. Prints the frame lines, then "VD <RT_VD_*>" (the LED verdict), then the verdict line.
 //   first line: "cycles <n> [extra_errors <m>]"
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,7 +25,8 @@ int main(void) {
   }
   st.extra_errors = extra + f.stream_errors + f.overflow_events;
   char res[256];
-  rt_st_result(&st, res, sizeof res);
+  int passed = rt_st_result(&st, res, sizeof res);
+  printf("VD %d\n", rt_vd_from_result(passed));          // the LED verdict the firmware would show for this result
   puts(res);
   return 0;
 }

@@ -164,6 +164,8 @@ def selftest():
 
     def verdict(words, cycles=10, extra=0):
         out = run(exe, f'cycles {cycles} extra_errors {extra}\n' + ''.join(f'{w:016x}\n' for w in words))
+        # the LED verdict is derived from the judge's own result for EVERY case (PASS result -> VD 1, anything else -> VD 2): a failing test can never show the PASS pattern
+        assert out[-2] == ('VD 1' if out[-1].startswith('SELFTEST PASS') else 'VD 2'), out[-2:]
         return out[-1]
 
     v = verdict(selftest_stream())
@@ -202,11 +204,20 @@ def selftest():
     assert 'stream/overflow errors' in verdict(selftest_stream() + [ev(4, 0, 3, 9_100_000)])
     assert 'stream/overflow errors' in verdict(selftest_stream(), extra=1)
     assert 'SELFTEST FAIL' in verdict([])                              # nothing at all
-    # verdict LEDs: PASS = 3 blinks, 400 ms on / 400 ms off, all four LEDs, then over
+    # verdict -> LED pattern: PASS = 3 blinks, FAIL = 1 blink (all four LEDs, 400 ms on / 400 ms off), then the mode display (pattern over); no verdict = nothing
     exe = build('vd_cli.c', 'rtutap_selftest.c')
-    pts = [0, 1, 399_999, 400_000, 799_999, 800_000, 1_199_999, 1_200_000, 1_600_000, 2_000_000, 2_399_999, 2_400_000, 2_400_001, 10_000_000, 4_294_967_295]
-    out = run(exe, ''.join(f'{p}' + chr(10) for p in pts))
-    assert out == ['1 F', '1 F', '1 F', '1 0', '1 0', '1 F', '1 F', '1 0', '1 F', '1 0', '1 0', '0 AA', '0 AA', '0 AA', '0 AA'], out
+
+    def pat(v, us):
+        return run(exe, f'{v} {us}' + chr(10))[0]
+    on, off, over = '1 F', '1 0', '0 AA'
+    for us, want in [(0, on), (1, on), (399_999, on), (400_000, off), (799_999, off), (800_000, on), (1_199_999, on), (1_200_000, off), (1_600_000, on), (2_000_000, off),
+                     (2_399_999, off), (2_400_000, over), (4_294_967_295, over)]:
+        assert pat(1, us) == want, ('PASS', us, pat(1, us))
+    for us, want in [(0, on), (399_999, on), (400_000, off), (799_999, off), (800_000, over), (1_600_000, over), (4_294_967_295, over)]:
+        assert pat(2, us) == want, ('FAIL', us, pat(2, us))
+    assert pat(0, 0) == over and pat(0, 500_000) == over and pat(7, 0) == over            # no / unknown verdict: the mode display is left alone
+    assert pat(1, 1_000_000) != pat(2, 1_000_000)                                         # PASS and FAIL are told apart (at 1 s PASS still blinks, FAIL is over)
+    assert pat(1, 1_800_000) != pat(2, 1_800_000)
     print('rtutap_selftest: all tests passed')
 
 
