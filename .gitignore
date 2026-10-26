@@ -54,6 +54,9 @@ platform/ag32/trial/ag32_probe/logic/probe.*
 __pycache__/
 .pytest_cache/
 *.egg-info/
+host/.venv/
+host/build/
+host/dist/
 
 # ---- OS ----
 Thumbs.db

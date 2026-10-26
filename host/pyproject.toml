@@ -4,13 +4,23 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rtutap"
-version = "0.0.0"
+version = "0.1.0"
 description = "Host tool for the RTUtap Modbus RTU bus analyzer / USB-RS485 adapter"
 requires-python = ">=3.10"
-dependencies = ["pyserial"]
+dependencies = [
+    "pyserial>=3.5",
+]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+test = [
+    "pytest>=7.0",
+]
+dev = [
+    "pytest>=7.0",
+]
+
+[project.scripts]
+rtutap = "rtutap.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
