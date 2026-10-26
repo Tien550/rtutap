@@ -65,3 +65,10 @@ openocd … -f agrv2k.cfg -c "flash probe 0" -c "flash write_image erase backups
 | `Device ID does not match` | wrong board id / flash size (here must be `0X40200001:256KB`) |
 | No UART text, but flash OK | CPU still halted → `reset_run_uart.ps1`; or port busy; or wrong baud |
 | SWD errors at 10 MHz | lower with `upload_speed = 4000` / `debug_speed = 4000` in `platformio.ini` |
+
+## 5. When SWD or COM17 stop answering (owner rule 2026-10-26: do not destroy the evidence)
+`Error connecting DP: cannot read IDR`, no text on COM17 or `could not read rt_diag` usually means the PROBE LINK (DAP-Link / SWD wiring) failed, not the AG32 (seen on 2026-10-26: the ADAPTER kept forwarding frames while the debugger and UART0 were dead).
+A power cycle resets the counters and the state you want to look at. Order:
+1. **Check the AG32 through an independent path first:** the USB data port (Phase 7c firmware, `scripts/usb_bench.py ports`; send a known frame and watch the analyzer / the ADAPTER LED, or in SNIFF / LOOPBACK send `?` on COM-USB), or the mode LEDs. Record what you saw.
+2. **Then replug the DAP-Link only** (and reseat the SWD cable); retry `read_diag.ps1` / `reset_run_uart.ps1 -NoReset` (does not reset the CPU).
+3. **Only then a full power cycle** (all USB cables), and say that the state was lost.

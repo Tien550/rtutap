@@ -54,8 +54,30 @@ def read_for(s, sec, until=None):
 
 
 def diag():
+    """firmware counters: through the debugger (read_diag.ps1); if SWD does not answer, through the UART0 log (key '?', COM17)"""
     out = subprocess.run(["powershell.exe", "-NoProfile", "-File", os.path.join(ROOT, "scripts", "read_diag.ps1"), "-Json"], capture_output=True, text=True).stdout
-    return json.loads(out)
+    try:
+        return json.loads(out)
+    except ValueError:
+        return diag_uart()
+
+
+UART_KEYS = {"ADAPTER pc_frames": "pc_frames", "ADAPTER frames_tx": "frames_tx", "ADAPTER frames_dropped": "frames_dropped", "ADAPTER pc_bytes": "pc_bytes", "ADAPTER tx_done_bad": "tx_done_bad",
+             "ADAPTER bytes_to_pc": "bytes_to_pc", "USB frame queue stalls": "uf_stalls", "USB frames discarded": "uf_discarded_frames", "USB line codings refused": "lc_rejected_events",
+             "USB bytes refused (bad line coding)": "usb_refused_bytes"}
+
+
+def diag_uart(port="COM17"):
+    s = serial.Serial(port, 115200, timeout=0.1)
+    s.reset_input_buffer()
+    s.write(b"?")
+    txt = read_for(s, 3, r"USB flash UID ok")
+    s.close()
+    d = {}
+    for m in re.finditer(r"^([A-Za-z ()]+?)=(d+)", txt, re.M):
+        if m.group(1) in UART_KEYS:
+            d[UART_KEYS[m.group(1)]] = int(m.group(2))
+    return d
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------------------- commands

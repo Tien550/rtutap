@@ -124,3 +124,8 @@ QModMaster on the CDC port (any line coding), UART0 / COM17 = the debug log (115
 - [ ] **Unplug / replug** USB1 while the board runs in each mode (and while a frame is going out): the board keeps running, the port comes back with the same number, `rt_diag.usb_umounts` / `usb_mounts` count it.
 - [ ] **Reset the board (NRST / flash cycle) while the host tool holds the port:** the port disappears and returns; `rtutap` reconnects (host task list 1).
 - [ ] **DE during USB events** (analyzer trigger on a PIN_18 rising edge): never fires on plug, unplug, enumeration, port open / close, line-coding change or reset (the 5 k pull-down stays fitted).
+
+### 7.1 Rule: SWD / COM17 dead -> check the AG32 through the independent path before any power cycle (owner, 2026-10-26)
+Case on 2026-10-26: after the QModMaster session `read_diag.ps1` failed ("cannot read IDR", also at 1 MHz) and UART0 did not answer `?`, yet a frame written to the USB port still produced the right DE pulse on the analyzer and the ADAPTER LED stayed on: the probe link had failed, the AG32 had not.
+Escalation order: (1) test the AG32 through the other path (USB data port with a known frame, `?` in SNIFF / LOOPBACK, mode LEDs) and note the result; (2) replug the DAP-Link only (reseat SWD) and retry `read_diag.ps1`, which does not reset the CPU (the counters survive); (3) only then power-cycle everything.
+The same text is in the `ag32-build-flash` skill, section 5. After the DAP-Link replug the counters were intact (`loops` 74 M, `usb_mounts` 1): the board had not been reset.

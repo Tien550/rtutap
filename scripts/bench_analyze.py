@@ -97,6 +97,10 @@ def main():
         sizes[key] = sizes.get(key, 0) + 1
     for (npul, per_pulse), cnt in sorted(sizes.items(), key=lambda kv: -kv[1]):
         print(f"  {cnt:3d} x burst with {npul} DE pulse(s), characters per pulse {list(per_pulse)}")
+    leads = [(ins[0][1] - s) * 1e6 for b in bursts for (s, e, ins) in b if ins]
+    tails = [(e - (ins[-1][1] + 11 * bit)) * 1e6 for b in bursts for (s, e, ins) in b if ins]
+    if leads:
+        print(f"  all {len(leads)} DE pulses: lead {min(leads):.1f} .. {max(leads):.1f} us, tail {min(tails):.1f} .. {max(tails):.1f} us")
     b0 = next((b for b in bursts if len(b) >= 1 and b[0][2]), None)
     if b0:
         print("  first burst:")
