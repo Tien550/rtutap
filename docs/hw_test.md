@@ -76,15 +76,34 @@ Capture `docs/bench/2026-10-26_adapter_fixed.csv` (16 MS/s; Ch0 = PIN_17 TX, Ch1
 - [x] **12 of 12 frames: 8 bytes `01 03 00 00 00 01 84 0A`, parity OK, exactly ONE DE pulse per frame** of 9.23 ms (never drops between the bytes), lead 8.7-11.2 us (1 tick16 = 6.5 us + quantisation of the pin), tail 6.6-6.7 us, character start-to-start 1152 us (11 bits + 1 tick16, as designed); PIN_16 (RX) idle high throughout.
 - [x] **Fast out** (PIN_22 jumper pulled while QModMaster was scanning; visual check on the analyzer, no CSV): DE never rose again, TX stayed high, the board left ADAPTER.
 - [x] **LOOPBACK** (PIN_21 -> GND, PIN_22 open, `scripts/mode_check.ps1 -Mode LOOPBACK -Log loopback.log`, run by the assistant): `SELFTEST PASS cycles=10 req=10 resp=10 bad=2 other=0 tx_done=22 rsp_ms=20.117..20.182`, `check_selftest.py` PASS (the earlier checker failure was a UTF-8 BOM written by PowerShell, fixed).
-- Open item, see phase7b_plan.md ("Frame interval of 1.99 s"): the frame starts are 4.198, 5.196, 6.187, 7.185, 8.200, 9.212, 10.214, **12.214**, 13.202, ... s: one gap of exactly two scan periods (1.99-2.00 s) between 10.214 and 12.214 s. Not a dropped frame by anything the firmware could see at the time (there was no counter); the counters now exist (6.3).
+- Open item (resolved most likely by the soak, 6.3), see phase7b_plan.md ("Frame interval of 1.99 s"): the frame starts are 4.198, 5.196, 6.187, 7.185, 8.200, 9.212, 10.214, **12.214**, 13.202, ... s: one gap of exactly two scan periods (1.99-2.00 s) between 10.214 and 12.214 s. Not a dropped frame by anything the firmware could see at the time (there was no counter); the counters now exist (6.3).
 
-### 6.3 Repeat / soak for a missing frame (owner and assistant)
+### 6.3 Soak and stress of the ADAPTER queue (assistant, 2026-10-26, board in ADAPTER, no slave)
 
-- [ ] Board in ADAPTER (PIN_22 -> GND), PuTTY / QModMaster closed: `.\scriptsdapter_soak.ps1 -Count 300 -PeriodMs 250` (plays QModMaster; 75 s) then `.\scriptsead_diag.ps1` (reads the firmware counters through the debugger without touching the switches): `pc_frames` must equal the number sent, `frames_tx` the same, `frames_dropped`, `bytes_dropped`, `tx_done_bad`, `uart_pe/fe/oe`, the STATUS flags all 0. Also visible: the ADAPTER LED goes dark for 300 ms whenever a PC frame or byte is dropped.
-- [ ] 60 s capture with QModMaster: compare the number of DE pulses with QModMaster's Packets counter and with `read_diag` (`pc_frames`, `frames_tx`).
-- [ ] The same counters are printed by `?` after the switch is moved to SNIFF (they survive mode changes).
+`scripts/adapter_soak.ps1` plays QModMaster (8-byte request in one write, no slave), `scripts/read_diag.ps1` reads the firmware counters through the debugger (no switch needed), `scripts/adapter_stress.ps1` steps the period and prints the counter deltas. The ADAPTER LED goes dark for 300 ms when a PC frame or byte is dropped.
+
+- [x] **Soak 300 frames at 250 ms (75 s): 300 sent = `pc_frames` 300 = `frames_tx` 300 = `tx_done` 300; `frames_dropped` 0, `bytes_dropped` 0, `tx_done_bad` 0, UART0 parity / framing / break / overrun errors 0, STATUS tx_overflow / wr_rejected / mode_rejected / ev_overflow 0.** The firmware loses nothing at a Modbus-like rate; the 1.99 s gap in `2026-10-26_adapter_fixed.csv` (a single missing scan, intervals jittering +-14 ms) is therefore most likely QModMaster's own scan timer, not a firmware drop. A 60 s QModMaster capture compared with its Packets counter and `read_diag` would close it completely (owner, optional).
+- [x] **Stress, same 8-byte frame, 100 frames per period (counter deltas):**
+
+| Period (ms) | Sent | PC frames seen | On the bus | Dropped | Bytes in | TX_DONE bad | UART errors |
+|---|---|---|---|---|---|---|---|
+| 50 / 30 / 20 | 100 | 100 | 100 | 0 | 800 | 0 | 0 |
+| 15 | 100 | 90 | 89 | 1 | 800 | 0 | 0 |
+| 12 | 100 | 50 | 47 | 3 | 800 | 0 | 0 |
+| 10 | 100 | 21 | 20 | 1 | 800 | 0 | 0 |
+| 9 | 100 | 3 | 3 | 0 | 800 | 0 | 0 |
+| 8 | 100 | 2 | 2 | 0 | 800 | 0 | 0 |
+
+  Refinement, 200 frames per period: 20, 19, 18, **17 ms: 200 / 200 / 200, 0 dropped**; 16 ms: 194 frames seen (6 merged), 0 dropped; 15 ms: 183 seen, 181 on the bus, 2 dropped.
+
+- **Known limit (documented, harmless for real masters): the shortest request period with every frame kept separate and nothing dropped is about 17 ms** (20 ms and more with margin). Why:
+  1. One 8-byte request takes 8 x 1.146 ms = 9.17 ms on UART0 (9600 baud), and the frame is only complete after UART0 silence >= t3.5 = 4.01 ms. Two requests closer than 9.17 + 4.01 = **13.2 ms** (start to start) have less than t3.5 of silence between them: by the Modbus RTU rule they ARE one frame, and the adapter sends them as one longer frame (all bytes are kept: `Bytes in` is 800 at every period; "PC frames seen" falls, e.g. 50 at 12 ms). That is correct behaviour, not a loss.
+  2. The PC side is not exact (Windows timer, USB / DAP-Link buffering: jitter of about +-3 ms): so the merging starts already at 16 ms instead of 13.2 ms.
+  3. The transmitter needs 8 x 1.152 + lead + tail = 9.23 ms plus the TX_DONE hand-shake (about 9.3 ms) before it can take the next frame; the queue holds ONE waiting frame. In the nominal case frames close >= 13.2 ms apart, longer than 9.3 ms, so the queue never fills. A frame is dropped (`frames_dropped`, ADAPTER LED dark) only when jitter squeezes two frame ends closer than about 9.3 ms (15 ms and below).
+  4. A real master waits for the response (and its t3.5, a minimum of 8 request + 7 response characters + turnaround) before it sends again: well above 30 ms, so the limit is never reached.
+  If ever needed: a deeper queue (a second 256-byte buffer, 256 bytes RAM) would move drops down to the 13.2 ms merge limit; not done because no master can produce those rates.
 
 ### 6.4 Still to do (owner)
 
 - [ ] Logic-analyzer power-up / flashing trigger check (PIN_18 rising edge must never fire, with the 5 k pull-down fitted).
-- [ ] MAX3485 enable / disable times (B8) against lead / tail = 1 tick16.
+- [ ] MAX3485 enable / disable times (B8): datasheet looked up and compared (OPEN_QUESTIONS B8: 90 ns max enable, 1 tick16 = 6.5 us at 9600 / 0.54 us at 115200 is enough); bench verification (first bit of a frame undistorted at the highest baud rate in use) waits for the modules.

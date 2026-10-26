@@ -38,6 +38,8 @@ void rt_ad_reset(rt_adapter_t *a);                              // drop everythi
 void rt_ad_pc_byte(rt_adapter_t *a, uint8_t b, uint32_t now_us);   // a byte received from the PC on UART0
 void rt_ad_poll(rt_adapter_t *a, uint32_t now_us);              // frame end by silence, hand over to the transmitter
 void rt_ad_event(rt_adapter_t *a, uint32_t lo, uint32_t hi);    // one 64-bit event word of the core
-uint32_t rt_ad_t35_us(uint32_t baud, unsigned char_bits);       // t3.5 of the bus config (fixed 1750 us above 19200 baud)
+uint32_t rt_ad_t35_us(uint32_t baud, unsigned char_bits);
+// DE lead for DE_TIMING in tick16 (1/16 bit) units: the driver needs tPZL/tPZH (MAX3485: 90 ns max, 120 ns for clones) before the start bit; rule = max(1, ceil(150 ns / tick16)), docs/ag32/OPEN_QUESTIONS.md B8
+unsigned rt_de_lead_ticks(uint32_t baud);       // t3.5 of the bus config (fixed 1750 us above 19200 baud)
 
 #endif

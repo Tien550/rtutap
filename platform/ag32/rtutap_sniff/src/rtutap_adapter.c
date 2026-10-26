@@ -20,6 +20,14 @@ uint32_t rt_ad_t35_us(uint32_t baud, unsigned char_bits) {
   return (uint32_t)((3500000ull * char_bits + baud / 2u) / baud);       // 3.5 characters
 }
 
+unsigned rt_de_lead_ticks(uint32_t baud) {
+  // tick16 = 1 / (16 * baud) s; need 150 ns = 1.66 x the MAX3485 maximum enable time (90 ns), 1.25 x the slowest clone (120 ns)
+  uint64_t t = (150ull * 16u * baud + 999999999ull) / 1000000000ull;    // ceil(150e-9 * 16 * baud)
+  if (t < 1u) t = 1u;
+  if (t > 255u) t = 255u;
+  return (unsigned)t;
+}
+
 void rt_ad_pc_byte(rt_adapter_t *a, uint8_t b, uint32_t now_us) {
   a->bytes_in++;
   if (a->cur_n < RT_AD_MAX_FRAME) a->cur[a->cur_n++] = b;

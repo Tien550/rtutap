@@ -43,7 +43,7 @@ The RTL ports have no defaults (the safety state is all-zero); **the Phase 5 reg
 - **lead = 1 tick** (0.54 µs at 115200 baud, 6.5 µs at 9600, 52 µs at 1200; DE rise → start bit is 1 … 2 ticks): the **driver-enable time of the
   transceiver**. When DE rises the MAX3485 driver needs some time to enable and the bus to settle before the first start bit; a lead of 0 would
   start the bit at the same instant as DE. One tick is the smallest non-zero step. **[U]** The datasheet enable / disable times of the MAX3485
-  are not in the repository (docs/ag32/OPEN_QUESTIONS.md B8): the owner must check them, and raise `lead` if one tick (0.54 µs at 115200) is less
+  were looked up on 2026-10-26 (MAX3485: enable 45 ns typ / 90 ns max, disable 40 / 80 ns; docs/ag32/OPEN_QUESTIONS.md B8, firmware rule lead = max(1, ceil(150 ns / tick16))): one tick (0.54 µs at 115200) is enough up to 230400 baud with the 150 ns margin (up to 460800 against the bare 90 ns maximum); raise `lead` if one tick (0.54 µs at 115200) is less
   than the enable time.
 - **tail = 0**: DE falls one clock after the end of the last stop bit. The stop bit is the idle level, so a driver that releases the bus a few ns
   later only *extends* the stop bit, it never truncates it. A tail of 1 … 2 ticks is the safe setting for a transceiver with a slow output

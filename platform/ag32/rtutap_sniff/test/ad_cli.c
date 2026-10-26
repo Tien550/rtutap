@@ -42,6 +42,7 @@ int main(void) {
     else if (!strcmp(cmd, "e")) { w = strtoull(line + 2, 0, 16); rt_ad_event(&a, (uint32_t)w, (uint32_t)(w >> 32)); }
     else if (!strcmp(cmd, "idle")) { sscanf(line, "%*s %u", &x); idle_flag = (int)x; }
     else if (!strcmp(cmd, "reset")) rt_ad_reset(&a);
+    else if (!strcmp(cmd, "lead")) { unsigned baud; sscanf(line, "%*s %u", &baud); printf("LEAD %u %u\n", baud, rt_de_lead_ticks(baud)); }
     else if (!strcmp(cmd, "t35")) { unsigned baud, bits; sscanf(line, "%*s %u %u", &baud, &bits); printf("T35 %u\n", rt_ad_t35_us(baud, bits)); }
   }
   printf("STATS frames_tx=%u dropped_frames=%u dropped_bytes=%u to_pc=%u own_skipped=%u events=%u pend=%u cur=%u frames_in=%u bytes_in=%u tx_done=%u tx_done_bad=%u\n", a.frames_tx, a.frames_dropped, a.bytes_dropped,

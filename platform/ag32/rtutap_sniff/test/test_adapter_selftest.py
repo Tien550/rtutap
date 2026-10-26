@@ -29,6 +29,9 @@ def adapter():
     # t3.5 of the bus config
     out = A(['t35 9600 11', 't35 19200 11', 't35 38400 11', 't35 115200 11', 't35 9600 10', 't35 1200 11'])
     assert out[:6] == ['T35 4010', 'T35 2005', 'T35 1750', 'T35 1750', 'T35 3646', 'T35 32083'], out
+    # DE lead rule: ceil(150 ns / tick16), at least 1 tick
+    out = A(['lead 1200', 'lead 9600', 'lead 19200', 'lead 115200', 'lead 460800', 'lead 921600', 'lead 1000000', 'lead 2500000', 'lead 10000000'])
+    assert [l for l in out if l.startswith('LEAD')] == ['LEAD 1200 1', 'LEAD 9600 1', 'LEAD 19200 1', 'LEAD 115200 1', 'LEAD 460800 2', 'LEAD 921600 3', 'LEAD 1000000 3', 'LEAD 2500000 6', 'LEAD 10000000 24'], out
     # the PC writes a frame: bytes 1146 us apart; the frame goes to the transmitter t3.5 after the last byte, never earlier; no CRC added
     req = [1, 3, 0, 0, 0, 1, 0x84, 0x0A]
     cmds = ['cfg 4010 0']

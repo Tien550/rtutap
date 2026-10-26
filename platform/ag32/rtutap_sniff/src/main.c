@@ -21,7 +21,7 @@
 #define CYCLE_MS        200u
 // DE_TIMING is in tick16 = 1/16 bit units (docs/registers.md). The Phase 7a/7b-WIP value 0x1010 meant 16 ticks = a whole bit (104 us at 9600 baud) before and after the frame: wrong,
 // an RS-485 driver needs microseconds. 1 tick = 6.5 us at 9600 baud, 0.54 us at 115200.
-#define DE_LEAD_TICKS   1u
+#define DE_LEAD_TICKS   (rt_de_lead_ticks(BUS_BAUD))   // 1 at 9600 baud; grows with the baud rate, rule in rtutap_adapter.c
 #define DE_TAIL_TICKS   1u
 
 #ifndef RT_ECHO_CHECK
