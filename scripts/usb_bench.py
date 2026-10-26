@@ -238,6 +238,56 @@ def cmd_line_coding(a):
     return 0
 
 
+def cmd_soak_random(a):
+    """random sizes (8, 25, 64, 100, 128, 256), every 10th frame written byte by byte, the next frame only after the previous one has left the bus (+ 20..200 ms); counters compared at the end"""
+    d0 = diag()
+    s = open_port(a, 9600, "E", 1)
+    time.sleep(0.2)
+    rnd = random.Random(a.seed)
+    t0 = time.time()
+    sent = nbytes = rx = 0
+    while time.time() - t0 < a.seconds:
+        n = rnd.choice([8, 25, 64, 100, 128, 256])
+        f = bytes([rnd.randrange(1, 248), 16]) + bytes(rnd.randrange(256) for _ in range(n - 2))
+        if rnd.random() < 0.1:
+            for b in f:
+                s.write(bytes([b]))
+        else:
+            s.write(f)
+        sent += 1
+        nbytes += n
+        time.sleep(n * 11.06 / 9600 + rnd.uniform(0.02, 0.2))
+        if s.in_waiting:
+            rx += len(s.read(s.in_waiting))
+        if sent % 1000 == 0:
+            print(f"{int(time.time() - t0)} s: {sent} frames", flush=True)
+    time.sleep(1)
+    s.close()
+    d1 = diag()
+    dd = {k: d1[k] - d0[k] for k in d1 if k in d0}
+    ok = dd.get("pc_frames") == sent and dd.get("frames_tx") == sent and dd.get("pc_bytes") == nbytes and not dd.get("frames_dropped") and not dd.get("tx_done_bad") and not dd.get("uf_discarded_frames")
+    print(f"sent {sent} frames, {nbytes} bytes in {int(time.time() - t0)} s; firmware deltas: {dd}")
+    print("RESULT:", "PASS" if ok else "FAIL")
+    return 0 if ok else 1
+
+
+def cmd_refused(a):
+    """only the refused line codings, held open for --hold seconds so the ADAPTER LED (5 Hz blink) can be watched"""
+    for baud, par, stop in ((300, "E", 1), (9600, "E", 1.5)):
+        s = open_port(a, baud, par, stop)
+        print(f"{baud} 8{par}{stop}: port open, watch the ADAPTER LED for {a.hold} s (expected: blinks 5 Hz)", flush=True)
+        time.sleep(0.5)
+        s.write(REQ)
+        time.sleep(a.hold)
+        s.close()
+        time.sleep(1)
+    print("back to 9600 8E1 (LED steady on)")
+    s = open_port(a, 9600, "E", 1)
+    time.sleep(2)
+    s.close()
+    return 0
+
+
 def cmd_reopen(a):
     bad = 0
     for i in range(a.count):
@@ -280,6 +330,13 @@ def main():
     p.add_argument("--jitter", type=float, default=0)
     p.set_defaults(fn=cmd_adapter_stress)
     sub.add_parser("line-coding").set_defaults(fn=cmd_line_coding)
+    p = sub.add_parser("soak-random")
+    p.add_argument("--seconds", type=float, default=3600)
+    p.add_argument("--seed", type=int, default=1)
+    p.set_defaults(fn=cmd_soak_random)
+    p = sub.add_parser("refused")
+    p.add_argument("--hold", type=float, default=8)
+    p.set_defaults(fn=cmd_refused)
     p = sub.add_parser("reopen")
     p.add_argument("--count", type=int, default=20)
     p.set_defaults(fn=cmd_reopen)

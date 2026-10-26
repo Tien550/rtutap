@@ -500,7 +500,7 @@ static void service_usb_rx(void) {
       rt_uf_put(&uf, chunk, n, UTIL_GetUSec());
       led_pulse();
     }
-    rt_uf_backlog(&uf, rt_usb_rx_avail());
+    { uint32_t st0 = uf.stalls; rt_uf_backlog(&uf, rt_usb_rx_avail()); if (uf.stalls != st0) drop_led_until = UTIL_GetUSec() + 100000u; }   // back-pressure episode: ADAPTER LED dark for 100 ms
     return;
   }
   while (rt_usb_rx_avail()) {
