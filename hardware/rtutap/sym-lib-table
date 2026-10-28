@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "rtutap")(type "KiCad")(uri "${KIPRJMOD}/libs/rtutap.kicad_sym")(options "")(descr "RTUtap local symbols"))
+)

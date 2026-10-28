@@ -1,0 +1,38 @@
+name: KiCad ERC/DRC
+
+on:
+  push:
+    paths:
+      - 'hardware/**'
+  pull_request:
+    paths:
+      - 'hardware/**'
+
+jobs:
+  erc-drc:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install KiCad CLI
+        run: |
+          sudo add-apt-repository -y ppa:kicad/kicad-10-releases
+          sudo apt-get update
+          sudo apt-get install -y kicad
+      - name: Run ERC
+        run: |
+          kicad-cli sch erc \
+            --output erc_report.txt \
+            hardware/rtutap/rtutap.kicad_sch
+          cat erc_report.txt
+      - name: Run DRC
+        run: |
+          kicad-cli pcb drc \
+            --output drc_report.txt \
+            hardware/rtutap/rtutap.kicad_pcb
+          cat drc_report.txt
+      - name: Upload reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: kicad-reports
+          path: "*.txt"
+

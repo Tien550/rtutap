@@ -1,227 +1,132 @@
-# RTUtap
+# RTUtap — RS485/Modbus Tap Device
 
-RTUtap is an open-source, FPGA-based Modbus RTU bus analyzer and USB-to-RS485 adapter implemented on the AGM AG32VF303CCT6 microcontroller (32-bit RISC-V CPU tightly coupled with embedded FPGA fabric in an LQFP-48 package) and an external 3.3 V MAX3485 transceiver. It features hardware-timed frame delineation ($t_{1.5}$ and $t_{3.5}$ timers), on-the-fly CRC-16 computation, and microsecond-precision per-byte event timestamps, combining non-intrusive passive bus monitoring with active adapter capabilities and self-test facilities.
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![KiCad](https://img.shields.io/badge/KiCad-10.0-blue.svg)](https://www.kicad.org/)
+[![Status](https://img.shields.io/badge/Status-PCB%20Complete-green.svg)]()
+[![CI](https://github.com/Tien550/rtutap/actions/workflows/ci.yml/badge.svg)](https://github.com/Tien550/rtutap/actions/workflows/ci.yml)
 
----
+Thiết bị tap (sniffer) và phân tích bus RS485/Modbus RTU sử dụng chip **AGM AG32VF303CCT6** (SoC tích hợp CPU 32-bit RISC-V 100MHz và FPGA nhúng trong cùng một đóng gói LQFP-48).
 
-## 1. What Makes RTUtap Different from Plain USB-RS485 Dongles
-
-Commercial USB-to-RS485 converters are typically simple UART bridges (FTDI, CP2102, CH340) that delegate all packet framing and timing to host operating system drivers, introducing millisecond-level scheduling jitter, operating system buffering, and inter-character gaps. RTUtap implements protocol handling directly in FPGA hardware:
-
-- **Hardware $t_{1.5}$ and $t_{3.5}$ Framing:** Frame boundaries are detected directly on the physical wire using hardware baud timers ($t_{3.5}$ silence detection and $t_{1.5}$ gap-violation detection), conforming strictly to the Modbus Serial Line Specification across all baud rates.
-- **Per-Byte Event Timestamps:** A hardware 40-bit microsecond counter records the exact arrival of every character's start bit and the completion of every frame's stop bit, completely immune to host OS latency.
-- **Exact Response-Time Measurement:** Response times ($\text{response SOF} - \text{request EOF}$) are computed directly from hardware timestamps down to 1 µs resolution.
-- **Bus-Held-Low Diagnostic:** Continuous line-low conditions ($\ge t_{3.5}$) trigger hardware `line_low_long` detection, immediately warning of reversed A/B polarity, shorts, or missing fail-safe bias resistors.
-- **Formally Proven Driver Enable (DE) Safety:** In monitor mode, transceiver Driver Enable (DE) is physically locked LOW and TX is held HIGH in FPGA gate logic, formally proven across all possible internal states via Yosys SAT formal verification (`make prove-de`), guaranteeing the sniffer can never disrupt bus traffic.
+> **Dự án mã nguồn mở & Portfolio kỹ thuật:** Thiết kế hoàn chỉnh mạch in PCB với KiCad 10, phân tích tín hiệu vi sai, reverse-engineer sơ đồ mạch từ kit phát triển AGM AG32 thực tế, kết hợp firmware USB CDC và lõi xử lý phần cứng FPGA.
 
 ---
 
-## 2. Architecture & Block Diagram
+## Phối Cảnh Bo Mạch (3D Raytracing View)
 
-```text
-       Host PC                               AGM AG32VF303CCT6 SoC                           Carrier Board          RS-485 Bus
-+--------------------+                 +-------------------------------+                   +---------------+     +---------------+
-|                    |                 |  RISC-V CPU Core (100 MHz)    |                   |               |     |               |
-|  rtutap CLI / API  |                 |  - TinyUSB CDC (CAFE:4001)    |                   |    MAX3485    |     | Modbus Master |
-|  - Frame Assembler | <=== USB CDC == |  - APB Bridge & Event Ring    |                   |  Transceiver  | <== | & Slave Nodes |
-|  - Modbus Decoder  |   (Full Speed)  +---------------+---------------+                   |    (3.3 V)    |     | (120 Ω term.) |
-|  - CSV/JSONL Export|                                 | APB Window (0x60000000)           |               |     +---------------+
-|                    |                 +---------------+---------------+                   |               |
-+--------------------+                 |  FPGA Fabric (rtutap_core)    |                   |               |
-                                       |  - baud_gen, uart_rx, uart_tx | --- PIN_17 (DI) ->|               |
-                                       |  - frame_detector (t1.5/t3.5) | <-- PIN_16 (RO) --|               |
-                                       |  - timestamp (40-bit µs)      | --- PIN_18 (DE) ->| DE + /RE tied |
-                                       |  - crc16_modbus on-the-fly    |                   +-------+-------+
-                                       |  - tx_path & auto_de          |                           |
-                                       |  - event_fifo & TX FIFO       |                       [1…5 kΩ]
-                                       |  - mode_ctrl (safety gate)    |                           |
-                                       +-------------------------------+                          GND
-```
+![RTUtap 3D Isometric View](hardware/rtutap/rtutap_iso_3d.png)
+
+*Mặt trên bo mạch RTUtap với cổng USB Type-C, vi điều khiển AG32, bộ nhớ Flash Quad-SPI, transceiver RS-485 và cọc đấu dây vặn ốc Phoenix Contact.*
 
 ---
 
-## 3. Operating Modes & Safety Architecture
+## Tính Năng Nổi Bật
 
-Operating modes are selected via physical carrier board pins with internal pull-ups: PIN_21 (`MODE0`) and PIN_22 (`MODE1`), read as `{PIN_22, PIN_21}`:
-
-| Mode | Pins `{22, 21}` | Hardware Action | Safety Guarantee |
-|---|---|---|---|
-| **SNIFF** | `11` (Default / Open) | Passive monitor: every bus character generates an event word. | DE is forced to 0; TX pin idles high; transmitter disabled. |
-| **ADAPTER** | `01` (PIN_22 to GND) | USB-RS485 adapter: transmits host frames with automatic DE. | Transmitter active; echo checked via RO; DE asserted only during transmission. |
-| **LOOPBACK** | `10` (PIN_21 to GND) | Internal self-test: TX routes to RX inside FPGA fabric. | Transceiver disabled; DE forced to 0; external TX pin idles high. |
-| **SOFTWARE** | `00` (Both grounded) | Mode selected by software `CTRL.mode` register. | Follows safety rules of chosen mode. |
-
-### LOOPBACK Test Modes (jumper PIN_21 to GND; keys are sent over the USB CDC port, or UART0 / COM17, SW2 = key `T`)
-
-| Key | Test | What it does | Result shown |
-|---|---|---|---|
-| `T` or SW2 | **Self-test** | 10 cycles inside the FPGA: request, response 20 ms later, and every 5th cycle a frame with a wrong CRC; the judge checks bytes, CRC flags, response time (20.3 ms) and the TX-done events. Needs the default bus configuration 9600 8E1 (otherwise `SELFTEST SKIPPED`). | `SELFTEST PASS` / `SELFTEST FAIL ... WRONG: ...` line, and the LED verdict: PASS = 4 LEDs blink 3 times, FAIL = 4 LEDs blink once |
-| `F` | **Fault injection** | The same self-test, but the wrong-CRC frame is sent with a VALID CRC. The judge must report FAIL: it proves the whole verdict path (judge, log, LEDs), not only the display. | `SELFTEST FAULT INJECTION` line, then `SELFTEST FAIL`, 4 LEDs blink once |
-| `L` | **LED test** | 11 steps of 3 s drive PIN_25 … PIN_28 through all patterns (the pin levels are printed); checks LED polarity and order on a new board. | `LEDTEST step NN: PIN_25=H ...` lines |
-
-`?` prints the status (mode, bus configuration, counters) in every mode. On the UART0-as-data-port build (`pio run -e debug_uart0`) there are two more service keys: `B` (DAP-Link baud sweep) and `D` (DAP-Link COM bridge check). Details and the hardware results: [`docs/hw_test.md`](docs/hw_test.md) §6, §7.8; the LED test: `docs/ag32/BOARD.md`.
-
-### LED Indication (PIN_25 … PIN_28, active-low, driven by the firmware)
-
-| LED | Pin | Meaning |
-|---|---|---|
-| LED0 | PIN_25 | SNIFF mode applied |
-| LED1 | PIN_26 | ADAPTER mode applied (dark for 300 ms after a dropped frame, 100 ms after a back-pressure episode; blinks at 5 Hz while the host's line coding is refused) |
-| LED2 | PIN_27 | LOOPBACK mode applied |
-| LED3 | PIN_28 | Frame / activity (40 ms pulse per frame) |
-
-**LOOPBACK self-test verdict (no PC needed; started by `T` or SW2):** PASS = all four LEDs blink together 3 times (400 ms on / 400 ms off), FAIL = all four LEDs blink together ONCE; then the normal mode display resumes in both cases. The verdict is the judge's own result (`rt_st_result`), nothing else sets it. Service key `F` runs a real self-test with an injected fault (the wrong-CRC frame is sent with a valid CRC), which must end in FAIL: it checks the whole verdict path.
-
-### Safety Rules
-1. **Hardware-Enforced Pin Gating:** `rs485_de = de_core & (mode_eff == ADAPTER)` and `rs485_txd = tx_txd | (mode_eff != ADAPTER)`. Formally verified for all possible states by `make prove-de`.
-2. **Slow In, Fast Out:** Entering ADAPTER requires 20 ms debounced pin stability; leaving ADAPTER releases DE immediately at the next character boundary.
-3. **Mandatory 1 kΩ .. 5 kΩ DE Pull-Down Resistor:** AG32 pins sit at their internal pull-ups ($30\dots 50\text{ k}\Omega$) during power-up, chip reset, and before FPGA bitstream load; without a pull-down DE was HIGH for $\approx 1.64\text{ s}$ around a reset (measured: $\approx 1\text{ s}$ reset hold + $\approx 0.63\text{ s}$ boot / configuration). A $5\text{ k}\Omega$ pull-down (bench value) from PIN_18 (DE) to GND holds DE to $\le 0.47\text{ V}$ (calculated worst case with a $30\text{ k}\Omega$ internal pull-up; below MAX3485 $V_{IL} \le 0.8\text{ V}$; $10\text{ k}\Omega$ would give 0.83 V and is NOT enough), preventing bus disruption during resets (`docs/hw_test.md` §6.1).
+- **RS485/Modbus Tap không xâm lấn:** Đấu nối song song trực tiếp vào bus RS-485 mà không can thiệp hay ảnh hưởng đến giao tiếp của các thiết bị Master/Slave đang vận hành.
+- **Phần cứng định thời $t_{1.5}$ và $t_{3.5}$ trên FPGA:** Nhận diện ranh giới khung truyền Modbus và vi phạm khoảng cách ký tự trực tiếp bằng bộ đếm phần cứng tốc độ cao, hoàn toàn miễn nhiễm với độ trễ (jitter/buffering) của hệ điều hành máy tính.
+- **Gán nhãn thời gian microsecond (40-bit):** Mỗi byte trên bus được FPGA đóng dấu thời gian chính xác ở độ phân giải $1\text{ }\mu\text{s}$, cho phép đo chính xác thời gian đáp ứng (Response Time) của từng Slave node.
+- **Tính toán CRC-16 on-the-fly:** Khối phần cứng tính mã kiểm tra CRC Modbus theo thời gian thực ngay khi từng byte đi qua.
+- **An toàn chống phá bus (Formally Proven Safety):** Mạch điều khiển chân Driver Enable (DE) được kiểm chứng hình thức (SAT formal verification) và bổ sung trở pull-down $4.7\text{ k}\Omega$ vật lý, đảm bảo tuyệt đối không phát đè lên bus trong quá trình khởi động hoặc reset chip.
+- **Giao tiếp máy tính tốc độ cao:** Kết nối qua cổng USB Type-C, truyền luồng sự kiện (event stream) qua chuẩn USB CDC hoặc vận hành như một USB-RS485 adapter công nghiệp.
+- **Bộ nhớ Flash 8MB Quad-SPI:** Chip W25Q64JV tốc độ cao lưu trữ firmware, bitstream FPGA và dữ liệu log sự kiện.
+- **Cổng Debug CMSIS-DAP 10-pin:** Hỗ trợ nạp bitstream và gỡ lỗi firmware trực tiếp qua 2-wire JTAG (TCK + TMS).
+- **Bảo vệ toàn diện:** Chip ESD USBLC6-2SC6 trên đường USB Type-C, diode TVS SM712 chuyên dụng trên đường vi sai A/B, và cầu chì tự phục hồi PTC 500mA.
 
 ---
 
-## 4. Measured Results Summary
+## Thông Số Kỹ Thuật
 
-All figures are cited from project documentation and Saleae logic analyzer captures (16 MS/s). The complete evidence table is cataloged in [`docs/results.md`](docs/results.md).
-
-| Metric | Measured Value | Requirement / Target | Source Document & Section |
-|---|---|---|---|
-| **FPGA Logic (LUT4)** | **1449 / 2112 (68.6 %)** | $\le 1478$ (70.0 % sign-off gate) | `docs/synth_native.md` §Phase 7c |
-| **FPGA Registers (FF)** | **988 / 2112 (46.8 %)** | 2112 maximum | `docs/synth_native.md` §Phase 7c |
-| **FPGA Block RAM** | **3 / 4 M9K (75.0 %)** | 4 max (1 TX + 2 Event FIFO) | `docs/synth_native.md` §Phase 7c |
-| **Post-Routing Clock $F_{\max}$** | **106.7 … 114.0 MHz** | $\ge 105.0\text{ MHz}$ across 3 seeds | `docs/synth_native.md` §Phase 7c |
-| **Firmware Flash / RAM** | **67.0 kB (25.5 %) / 27.7 kB (21.2 %)** | 256 kB Flash / 128 kB SRAM | `docs/usb_link.md` (build of 2026-10-26: 66,956 B flash of 262,144, 27,736 B RAM of 131,072) |
-| **DE Lead Timing (9600 baud)** | **6.8 … 13.0 µs** | 1 tick16 nominal (6.5 µs) | `docs/hw_test.md` §7.2 (`2026-10-26_usb_adapter_qmodmaster.csv`) |
-| **DE Tail Timing (9600 baud)** | **6.6 … 6.7 µs** | 1 tick16 nominal (6.5 µs) | `docs/hw_test.md` §7.2 (`2026-10-26_usb_adapter_qmodmaster.csv`) |
-| **DE Lead / Tail (115200 baud)** | **0.8 … 0.9 µs / 0.57 … 0.58 µs** | 1 tick16 nominal (0.54 µs) | `docs/hw_test.md` §7.2 (`2026-10-26_usb_linecoding.csv`) |
-| **Character Pitch (9600 8E1)** | **1152 … 1153 µs** | 11 bits + 1 tick16 (1152.3 µs) | `docs/hw_test.md` §6.2 (`2026-10-26_adapter_fixed.csv`) |
-| **Reset DE level with 5 kΩ** | **DE digital LOW for the whole 1.98 s reset window (0.0 µs high)** | $\le 0.47\text{ V}$ (calculated; no analog measurement) | `docs/hw_test.md` §6.1 (`2026-10-26_adapter_reset_5k.csv`) |
-| **Verified Frame Sizes** | **8, 15, 25, 64, 100, 128, 256 bytes** | Continuous DE; 295.0 ms for 256B | `docs/hw_test.md` §7.5 (`2026-10-26_usb_soak_slice.csv`) |
-| **ADAPTER Soak (UART)** | **300 / 300 frames (0 dropped)** | 300 requests @ 250 ms period | `docs/hw_test.md` §6.3 |
-| **Loss-Free Stress Rate** | **$\ge 17\text{ ms}$ (UART) / $\ge 9\text{ ms}$ (USB)** | Merges below wire frame time | `docs/hw_test.md` §6.3, §7.2 |
-| **LOOPBACK Self-Test** | **PASS: 10 cycles, 22 frames, 20.3 ms rsp** | $20.299\dots 20.345\text{ ms}$ response | `docs/hw_test.md` §7 (`usb_bench.py loopback-check`) |
+| Hạng mục | Thông số chi tiết |
+| :--- | :--- |
+| **Vi điều khiển chính (MCU + FPGA)** | AGM AG32VF303CCT6 (RISC-V RV32IMAFC @ 100MHz, 2K LUTs FPGA, 128KB SRAM, 256KB Flash) |
+| **Transceiver RS-485** | MAX3485 (hoặc tương thích chân, hoạt động ở điện áp logic 3.3V) |
+| **Bộ nhớ ngoài** | Winbond W25Q64JVSSIQ (8 MByte Quad-SPI Flash, 104MHz) |
+| **Điện áp hoạt động** | 5V DC từ cổng USB-C (Hạ áp 3.3V qua LDO AMS1117-3.3 dòng tải 1A) |
+| **Kích thước PCB** | $75\text{ mm} \times 50\text{ mm}$, bo tròn 4 góc bán kính $R = 3\text{ mm}$ |
+| **Quy chuẩn mạch in** | 2 lớp đồng (Top / Bottom), phôi FR-4 chuẩn công nghiệp |
+| **Cổng kết nối PC** | USB Type-C 16-pin (USB 2.0 Full-Speed 12 Mbps) |
+| **Cổng kết nối Bus RS-485** | Terminal block vặn ốc Phoenix MKDS 1,5/2-5,08 (khoảng cách chân 5.08mm) |
+| **Cổng nạp & Debug** | Chuẩn IDC 10-pin 2.54mm (hỗ trợ probe CMSIS-DAP / DAP-Link) |
+| **Bảo vệ mạch** | Cầu chì tự phục hồi PTC 500mA, TVS SM712 (RS-485), USBLC6-2SC6 (USB) |
 
 ---
 
-## 5. Verification Approach
+## Hướng Dẫn Đặt Gia Công Bo Mạch (JLCPCB / PCBWay)
 
-RTUtap enforces a multi-tiered verification methodology across hardware, firmware, and host software:
+Toàn bộ file sản xuất đã được kiểm tra DRC 0 lỗi và đóng gói sẵn sàng gửi nhà máy tại:  
+📦 **[`hardware/rtutap/production/RTUtap_Gerber_v1.0.zip`](hardware/rtutap/production/RTUtap_Gerber_v1.0.zip)**
 
-1. **Formal SAT Verification (`make prove-de`):**
-   - Yosys formal verification (`sat -seq 1 -prove`) formally proves property **P1** (DE locked to 0 and TX held at 1 in all non-ADAPTER modes across all possible flop states) and property **P2** (mode state machine safety).
-2. **Exhaustive Mutation Testing (100 % Kill Rate):**
-   - **591 out of 591 mutants caught** across the 12 RTL modules (491 mutants), the AG32 platform wrapper (34 mutants) and the firmware USB-link logic (66 mutants); verified by a complete `make test-full` / `make mutate` run on 2026-10-26.
-   - Module breakdown: `baud_gen` (5/5), `uart_rx` (13/13), `uart_tx` (10/10), `crc16_modbus` (20/20), `timestamp` (21/21), `auto_de` (25/25), `tx_path` (83/83), `frame_detector` (101/101), `event_fifo` (42/42), `regs` (74/74), `mode_ctrl` (45/45), `rtutap_core` (52/52), platform wrapper `rtutap_platform_ip.v` (34/34), and `rtutap_usb.c` (66/66).
-3. **Unit & Integration Test Suites:**
-   - **RTL:** 204 tests in `make test-full` (plus 16 mutation-test functions) using cocotb, Verilator, and Icarus Verilog covering clock/baud variations, error injections, and volume transactions.
-   - **Host Tool:** 56 unit tests in `pytest host/tests` covering Modbus decoding, CRC-16, COBS framing, CLI, and auto-reconnect.
-   - **ESP32 Simulator:** 12 C++ unit tests in `tools/esp32_modbus_slave/test` verifying slave responses, fault injection, and generator frames.
-4. **Physical Bench Verification:**
-   - 7 Saleae logic analyzer datasets (16 MS/s) in `docs/bench/` verifying DE pulses, lead/tail, character pitch, line coding walk, and reset safety.
+### Bảng thông số khuyến nghị khi đặt mạch tại JLCPCB:
 
----
+| Mục cài đặt | Giá trị chọn | Ghi chú |
+| :--- | :--- | :--- |
+| **Base Material** | FR-4 | Chuẩn thông dụng |
+| **Layers** | 2 Layers | 2 lớp đồng |
+| **Dimensions** | $75\text{ mm} \times 50\text{ mm}$ | Kích thước bo mạch |
+| **PCB Thickness** | 1.6 mm | Độ dày tiêu chuẩn |
+| **Copper Weight** | 1 oz (35 µm) | Trọng lượng đồng chuẩn |
+| **Track / Spacing** | Min 0.2mm (8mil) / 0.2mm | Mạch đã định tuyến đạt chuẩn |
+| **Hole Size** | Min 0.3mm (Via $0.6\text{ mm} / 0.3\text{ mm}$) | Lỗ via chuẩn |
+| **Solder Mask** | Green (hoặc màu tùy chọn) | Màu sơn phủ cách điện |
+| **Silkscreen** | White | Chữ in lụa trắng sắc nét |
+| **Surface Finish** | HASL with lead hoặc LeadFree HASL / ENIG | Mạ thiếc hoặc mạ vàng pad hàn |
 
-## 6. Quick Start
-
-### Prerequisites
-- **Simulation & Lint (Linux / WSL2):** OSS CAD Suite (Yosys, Verilator, Icarus Verilog), Python $\ge 3.10$.
-- **Firmware & FPGA Build:** PlatformIO with AGM AG32 support.
-- **Host Tool:** Python $\ge 3.10$ with `pip`.
-
-### Building and Testing RTL
-```bash
-# Verify toolchain, run lint, and check SAT safety proof:
-make lint
-make prove-de
-
-# Run fast everyday test set:
-make test
-```
-
-### Building & Flashing Target Firmware
-```bash
-# Build USB CDC firmware and native FPGA bitstream:
-pio run -d platform/ag32/rtutap_sniff -e debug      # or: .\platform\ag32\rtutap_sniff\build.ps1 -Logic (-Flash writes the board; see the ag32-build-flash skill)
-```
-
-### Hardware Carrier Wiring
-| Signal | AG32 Pin | Transceiver Pin | Requirement / Notes |
-|---|---|---|---|
-| **RO (RX)** | **PIN_16** | MAX3485 `RO` | 3.3 V logic level from transceiver receiver output |
-| **DI (TX)** | **PIN_17** | MAX3485 `DI` | 3.3 V logic level to transceiver driver input |
-| **DE (Enable)** | **PIN_18** | MAX3485 `DE` + `/RE` | **Mandatory pull-down to GND, 1 kΩ … 5 kΩ (5 kΩ tested on the bench)** |
-| **MODE0** | **PIN_21** | Jumper / Switch to GND | Mode bit 0 (open = 1, grounded = 0) |
-| **MODE1** | **PIN_22** | Jumper / Switch to GND | Mode bit 1 (open = 1, grounded = 0) |
-| **Power** | **3.3 V Rail** | MAX3485 `VCC` | **Do NOT connect 5 V: AG32 I/O max is 3.6 V** |
-
-### Host Tool Usage (`rtutap`)
-```bash
-# 1. Install host tool in editable mode:
-pip install -e "host[test]"
-
-# 2. Detect connected serial ports and RTUtap device (VID:PID CAFE:4001):
-rtutap ports
-
-# 3. Live sniff on USB CDC port COM21 (or UART0 COM17):
-rtutap sniff --port COM21 --bus-baud 9600 --bus-parity E --csv capture.csv --jsonl capture.jsonl
-
-# 4. Send Modbus request in ADAPTER mode and decode response:
-rtutap send --port COM21 --baud 9600 --parity E --slave 1 --fc 03 --addr 0 --count 2
-
-# 5. Offline replay of captured log or simulation dump:
-rtutap replay capture.csv
-
-# 6. Decode a logic-analyzer CSV (Saleae export) into frames with DE lead / tail and character pitch:
-rtutap analyze docs/bench/2026-10-26_usb_adapter_qmodmaster.csv --tx 0 --de 1 --baud 9600 --parity E --stop 1
-```
-
-Further reading: [`docs/reproduce.md`](docs/reproduce.md) (how to reproduce every headline number), [`docs/modbus_timing.md`](docs/modbus_timing.md) (t1.5 / t3.5, DE lead / tail, response time), [`docs/troubleshooting.md`](docs/troubleshooting.md), and [`examples/`](examples/) (small sample captures).
+Bạn có thể kéo thả trực tiếp file zip trên vào trang đặt hàng của **[JLCPCB](https://jlcpcb.com)**, **[PCBWay](https://www.pcbway.com)** hoặc kiểm tra trước trên **[Gerber-Viewer.com](https://gerber-viewer.com)**.
 
 ---
 
-## 7. Repository Layout
+## Thông Tin Chip AGM AG32 & Lưu Ý Linh Kiện Hàn (PCBA)
+
+- **Về dòng chip AG32:** Vi điều khiển AG32VF303CCT6 là sản phẩm của hãng AGM Micro (kết hợp lõi vi xử lý RISC-V và ma trận logic khả trình FPGA bên trong một khuôn đế bán dẫn). Chip tương thích footprint chuẩn LQFP-48.
+- **Lưu ý khi đặt dịch vụ SMT Assembly (PCBA):**
+  - Chip AGM AG32 thường thuộc danh mục **Consigned Parts** (linh kiện do khách hàng tự cung cấp/gửi đến kho JLCPCB/PCBWay hoặc mua thông qua đại lý linh kiện Trung Quốc như LCSC hoặc Taobao).
+  - Tất cả các linh kiện còn lại trong danh mục [BOM 43 linh kiện](hardware/rtutap/production/bom.csv) (điện trở, tụ điện gốm, thạch anh 8MHz, diode TVS, LDO, flash W25Q64JV, transceiver MAX3485) đều là linh kiện thông dụng sẵn có trong kho (Basic / Extended Library).
+
+---
+
+## Cấu Trúc Thư Mục Dự Án
 
 ```text
 rtutap/
-├── rtl/                        # Synthesizable Verilog-2005 modules (rtutap_core)
-├── tb/                         # Cocotb testbenches, simulation runners, bus model
-├── platform/ag32/              # APB wrapper, firmware (TinyUSB CDC), pin constraints
-├── host/                       # Python host package (rtutap), CLI, decoders, tests
-├── tools/esp32_modbus_slave/   # ESP32 Modbus RTU slave simulator with fault injection
-├── examples/                   # Small sample captures for the host tool (see examples/README.md)
-├── docs/                       # Specifications, register maps, hardware logs, results
-│   ├── SPEC.md                 # Project specification v1.1
-│   ├── results.md              # Detailed experimental evidence and measurement catalog
-│   ├── reproduce.md            # Commands that reproduce each headline number
-│   ├── modbus_timing.md        # Modbus RTU timing, DE lead / tail, response time
-│   ├── troubleshooting.md      # Symptoms, causes, fixes
-│   ├── host_tool.md            # Host tool installation and CLI guide
-│   ├── esp32_slave.md          # ESP32 slave wiring, commands, and scenarios
-│   └── bench/                  # Logic analyzer CSV captures and timing analyses
-├── scripts/                    # Helper scripts for analysis and bench testing
-├── Makefile                    # Simulation, lint, SAT proof, and test entry points
-└── .github/workflows/ci.yml    # Continuous Integration pipeline
+├── .github/workflows/          # CI/CD tự động kiểm thử RTL, Host tool và KiCad DRC/ERC
+├── docs/                       # Tài liệu thiết kế hệ thống, đo kiểm và đặc tả
+│   ├── SPEC.md                 # Đặc tả kỹ thuật toàn diện của dự án
+│   ├── technical_overview.md   # Báo cáo kỹ thuật chi tiết (đo Saleae, formal proof, SoC arch)
+│   ├── ag32_devkit_netlist.md  # Bảng tra cứu netlist thực tế từ AGM AG32 Dev-Kit
+│   └── bench/                  # Tập dữ liệu CSV thu thập từ Saleae Logic Analyzer (16 MS/s)
+├── hardware/                   # THIẾT KẾ PHẦN CỨNG (KiCad 10)
+│   └── rtutap/
+│       ├── rtutap.kicad_pro    # File dự án KiCad
+│       ├── rtutap.kicad_sch    # Sơ đồ nguyên lý Schematic
+│       ├── rtutap.kicad_pcb    # Layout mạch in PCB (100% routed, 0 lỗi DRC)
+│       ├── libs/               # Thư viện symbol custom cho AG32VF103
+│       ├── production/         # Trọn bộ Gerber, Drill và bom.csv xuất xưởng
+│       │   ├── RTUtap_Gerber_v1.0.zip
+│       │   ├── bom.csv
+│       │   └── gerber/         # 13 file lớp đồng, mặt nạ, in lụa, phay và lỗ khoan
+│       ├── rtutap_iso_3d.png   # Ảnh render 3D góc nghiêng
+│       └── rtutap_top_3d.png   # Ảnh render 3D mặt trên
+├── host/                       # Phần mềm máy tính Python (CLI rtutap, Modbus decoder, unit tests)
+├── platform/ag32/              # Mã nguồn nhúng cho vi điều khiển AG32 (TinyUSB CDC, wrapper APB)
+├── rtl/                        # Mã nguồn Verilog-2005 của lõi FPGA rtutap_core (baud, crc, fifo...)
+├── scripts/                    # Scripts tự động hóa đo kiểm, quét baudrate và phân tích logic
+├── tb/                         # Bộ kiểm thử mô phỏng 204 test cases (cocotb + Verilator)
+├── tools/esp32_modbus_slave/   # Thiết bị phát traffic Modbus giả lập trên ESP32 để soak test
+├── LICENSE                     # Giấy phép nguồn mở MIT
+├── Makefile                    # Makefile điều phối lint, test, formal proof
+└── README.md                   # Tài liệu giới thiệu chính của repo
 ```
 
 ---
 
-## 8. Hardware Verification Status
+## Tài Liệu Tham Khảo Kỹ Thuật
 
-- **Verified on Real AG32 Hardware:**
-  - Native FPGA synthesis and timing sign-off ($F_{\max} \ge 105.0\text{ MHz}$).
-  - Native USB CDC full-speed enumeration (VID:PID `CAFE:4001`) with 128-bit flash unique ID serial string (`313550411634383851A4CD007883024C`).
-  - Logic analyzer verification of DE lead/tail, character pitch, frame lengths from $8\dots 256$ bytes, and zero inter-character gaps.
-  - Reset window DE suppression verified (DE digital LOW through NRST with the 5 kΩ pull-down; logic analyzer, no analog voltage measured).
-  - Physical mode switches (20 ms debounce, fast character-boundary exit).
-  - Internal LOOPBACK self-test execution over both UART0 and USB CDC.
-  - Live SNIFF decode of an ESP32 traffic generator over a direct TTL connection: 133 / 133 frames identical byte for byte (`docs/hw_test.md` §7.6); ADAPTER over USB 1-hour soak, 16,023 frames, counters exact (§7.5).
-  - Line-coding walk across supported rates and clean rejection of unsupported modes.
-  - Unplug/replug and board reset survival: the COM port returns with the same number, and `rtutap sniff` reconnects by itself and resumes decoding (USB1 unplugged ~5 s with the ESP32 generator running, 2026-10-26; the NRST case is not repeated with the host tool).
-- **NOT Yet Verified on Real Hardware:**
-  - **Live multi-drop RS-485 bus with attached MAX3485 transceiver and physical slave nodes:** Bench verification to date has been conducted on digital pins using a Saleae-format logic analyzer (CSV export; analyzer model not recorded) and direct TTL slave simulation; physical testing on a differential cable with multiple commercial PLC/slave devices is pending transceiver module arrival.
-  - **MAX3485 hardware propagation delay:** Verification of transceiver enable/disable times ($t_{ZH} \le 90\text{ ns}$) against wire distortion at 115200 baud on a loaded cable.
+- **[Tài liệu phân tích kỹ thuật chuyên sâu](docs/technical_overview.md):** Tổng hợp kiến trúc bus nội bộ, bảng đo đạc thực tế từ máy phân tích logic Saleae, và kết quả kiểm thử mutation testing 100% kill rate (591/591 mutants).
+- **[Đặc tả kỹ thuật hệ thống (docs/SPEC.md)](docs/SPEC.md):** Tài liệu đặc tả đầy đủ kiến trúc RTL, các thanh ghi APB và giao thức USB CDC.
+- **[Hướng dẫn mở dự án KiCad (hardware/rtutap/README.md)](hardware/rtutap/README.md):** Hướng dẫn mở dự án trên KiCad 10, cấu hình thư viện và phân bổ chân linh kiện.
+- **[Dữ liệu đo thông mạch kit AG32 (docs/ag32_devkit_netlist.md)](docs/ag32_devkit_netlist.md):** Bảng netlist reverse-engineer từ kit AGM AG32 thực tế.
 
 ---
 
-## License
+## Giấy Phép (License)
 
-This project is licensed under the MIT License - see the LICENSE file for details.
+Dự án được phát hành theo giấy phép mã nguồn mở **[MIT License](LICENSE)** — Xem chi tiết tại file `LICENSE`.

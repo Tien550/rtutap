@@ -52,6 +52,7 @@ platform/ag32/trial/ag32_probe/logic/probe.*
 
 # ---- Python ----
 __pycache__/
+*.pyc
 .pytest_cache/
 *.egg-info/
 host/.venv/
@@ -59,8 +60,16 @@ host/build/
 host/dist/
 
 # ---- OS ----
-Thumbs.db
 .DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- Editor & IDE ----
+.vscode/
+*.swp
+.history/
+AGENTS.md
+docs/*.zip
 
 # Per-project step logs written by the ag32-build-flash skill
 build_logs/
@@ -104,11 +113,17 @@ platform/ag32/trial/ag32_usb_cdc/logic/usb_cdc.*
 platform/ag32/trial/ag32_usb_timing/logic/usb_timing.*
 
 # ---- KiCad (hardware/): local state and backups are not tracked ----
-*.kicad_prl
-*.lck
-~*.lck
+# KiCad
+*.000
 *.bak
+*.kicad_prl
+*.kicad_dru
 *-backups/
 fp-info-cache
+_autosave-*
+*.kicad_pro.lck
+~*.*
+*.lck
+~*.lck
 *.kicad_pcb-bak
 *.kicad_sch-bak
