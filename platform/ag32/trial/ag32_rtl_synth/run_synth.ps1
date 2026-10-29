@@ -9,7 +9,7 @@ param([int[]]$Variants = @(0, 1, 3, 7, 15, 31, 33), [int[]]$Seeds = @(666))
 $ErrorActionPreference = 'Stop'
 $here  = $PSScriptRoot
 $root  = (Resolve-Path (Join-Path $here '..\..\..\..')).Path
-$skill = Join-Path $root '.claude\skills\ag32-build-flash\build_flash.ps1'
+$skill = Join-Path $root 'scripts\build_flash.ps1'
 $afrun = Join-Path $env:USERPROFILE '.platformio\packages\tool-agrv_logic\bin\af_run.bat'
 $proj  = 'platform\ag32\trial\ag32_rtl_synth'
 $logic = Join-Path $here 'logic'

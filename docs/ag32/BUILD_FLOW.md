@@ -211,7 +211,7 @@ pio run -e release -t batch_upload
 
 For a **custom-Verilog** project: `pio run -t prelogic`, then compile the generated project in Supra (Quartus or native), then `pio run -t logic` to program `logic_dir/<design>.bin`. The README states the order (`README.txt:50-55`).
 
-> The verified procedure is packaged as the project skill `.claude/skills/ag32-build-flash/` (scripts `build_flash.ps1`, `reset_run_uart.ps1`); use it instead of retyping these commands.
+> The verified procedure is packaged in `scripts/build_flash.ps1` and `scripts/reset_run_uart.ps1`; use them instead of retyping these commands.
 
 ## 8. Trial build record (2026-10-24) — `platform/ag32/trial/ag32_probe`
 

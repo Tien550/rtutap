@@ -3,7 +3,7 @@
 # Expected: the real log PASSES; copies with an injected option-byte line, a Warn line, a near-miss banner, or without the 'wrote' line FAIL.
 param([string]$Log = 'platform\ag32\rtutap_sniff\build_logs\flash_logic.log')
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$ast  = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root '.claude\skills\ag32-build-flash\build_flash.ps1'), [ref]$null, [ref]$null)
+$ast  = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'scripts\build_flash.ps1'), [ref]$null, [ref]$null)
 $fn   = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-LogicFlashLog' }, $true)
 if (-not $fn) { throw 'Test-LogicFlashLog not found in build_flash.ps1' }
 . ([scriptblock]::Create($fn.Extent.Text))

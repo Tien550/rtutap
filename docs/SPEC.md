@@ -259,7 +259,6 @@ Out of scope for Claude Code: the KiCad carrier board (I do it myself).
     ├── hardware/       KiCad project (mine)
     ├── docs/           SPEC, architecture, registers, event format,
     │                   host protocol, hw tests, ag32/
-    ├── scripts/        toolchain check script, helpers
-    ├── .claude/skills/ project skills
+    ├── scripts/        toolchain check script, helpers, build and flash utilities
     ├── Makefile
     └── .github/workflows/ci.yml

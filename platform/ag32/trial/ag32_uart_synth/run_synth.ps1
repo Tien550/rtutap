@@ -5,7 +5,7 @@
 $ErrorActionPreference = 'Stop'
 $here  = $PSScriptRoot
 $root  = (Resolve-Path (Join-Path $here '..\..\..\..')).Path
-$skill = Join-Path $root '.claude\skills\ag32-build-flash\build_flash.ps1'
+$skill = Join-Path $root 'scripts\build_flash.ps1'
 $proj  = 'platform\ag32\trial\ag32_uart_synth'
 $logic = Join-Path $here 'logic'
 $ip    = Join-Path $logic 'uart_synth_ip.v'

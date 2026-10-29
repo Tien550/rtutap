@@ -4,9 +4,11 @@ on:
   push:
     paths:
       - 'hardware/**'
+      - '.github/workflows/kicad-checks.yml'
   pull_request:
     paths:
       - 'hardware/**'
+      - '.github/workflows/kicad-checks.yml'
   workflow_dispatch:
 
 jobs:

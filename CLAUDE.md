@@ -13,7 +13,7 @@ CLAUDE.md                          this file (keep short)
 docs/SPEC.md                       project specification v1.1 — WHAT to build
 rtl/  tb/  host/  scripts/         RTL, cocotb testbenches, Python host package, helpers (full tree: SPEC §7)
 Makefile                           lint / test / test-<module> / synth / waves-<module> / check — runs in WSL Ubuntu
-.claude/skills/ag32-build-flash/   verified build + flash + UART-check procedure  ← use this skill for any board work
+scripts/build_flash.ps1            verified build + flash procedure (narrow pio -t logic exception)
 docs/ag32/                         AG32 SDK recon (answers most questions — read before opening the SDK)
 platform/ag32/                     AG32 code (PlatformIO projects, FPGA logic)
 platform/ag32/trial/ag32_probe/    bring-up trial (FPGA VERSION/COUNTER, CPU prints over UART0)
