@@ -5,128 +5,128 @@
 [![Status](https://img.shields.io/badge/Status-PCB%20Complete-green.svg)]()
 [![CI](https://github.com/Tien550/rtutap/actions/workflows/ci.yml/badge.svg)](https://github.com/Tien550/rtutap/actions/workflows/ci.yml)
 
-Thiết bị tap (sniffer) và phân tích bus RS485/Modbus RTU sử dụng chip **AGM AG32VF303CCT6** (SoC tích hợp CPU 32-bit RISC-V 100MHz và FPGA nhúng trong cùng một đóng gói LQFP-48).
+An open-source, non-intrusive RS485/Modbus RTU bus sniffer, analyzer, and high-speed USB-to-RS485 adapter based on the **AGM AG32VF303CCT6** SoC (integrating a 100 MHz 32-bit RISC-V CPU and an embedded FPGA fabric in an LQFP-48 package).
 
-> **Dự án mã nguồn mở & Portfolio kỹ thuật:** Thiết kế hoàn chỉnh mạch in PCB với KiCad 10, phân tích tín hiệu vi sai, reverse-engineer sơ đồ mạch từ kit phát triển AGM AG32 thực tế, kết hợp firmware USB CDC và lõi xử lý phần cứng FPGA.
+> **Open-Source Project & Engineering Portfolio:** Complete 2-layer PCB designed with KiCad 10, differential pair signal integrity analysis, schematic reverse-engineered from real AGM AG32 dev-kits, paired with TinyUSB CDC firmware and custom FPGA hardware logic.
 
 ---
 
-## Phối Cảnh Bo Mạch (3D Raytracing View)
+## 3D Board Visualization (Raytracing View)
 
 ![RTUtap 3D Isometric View](hardware/rtutap/rtutap_iso_3d.png)
 
-*Mặt trên bo mạch RTUtap với cổng USB Type-C, vi điều khiển AG32, bộ nhớ Flash Quad-SPI, transceiver RS-485 và cọc đấu dây vặn ốc Phoenix Contact.*
+*RTUtap top isometric view showing the USB Type-C receptacle, AGM AG32 SoC, Quad-SPI Flash memory, MAX3485 transceiver, and Phoenix Contact screw terminal block.*
 
 ---
 
-## Tính Năng Nổi Bật
+## Key Features
 
-- **RS485/Modbus Tap không xâm lấn:** Đấu nối song song trực tiếp vào bus RS-485 mà không can thiệp hay ảnh hưởng đến giao tiếp của các thiết bị Master/Slave đang vận hành.
-- **Phần cứng định thời $t_{1.5}$ và $t_{3.5}$ trên FPGA:** Nhận diện ranh giới khung truyền Modbus và vi phạm khoảng cách ký tự trực tiếp bằng bộ đếm phần cứng tốc độ cao, hoàn toàn miễn nhiễm với độ trễ (jitter/buffering) của hệ điều hành máy tính.
-- **Gán nhãn thời gian microsecond (40-bit):** Mỗi byte trên bus được FPGA đóng dấu thời gian chính xác ở độ phân giải $1\text{ }\mu\text{s}$, cho phép đo chính xác thời gian đáp ứng (Response Time) của từng Slave node.
-- **Tính toán CRC-16 on-the-fly:** Khối phần cứng tính mã kiểm tra CRC Modbus theo thời gian thực ngay khi từng byte đi qua.
-- **An toàn chống phá bus (Formally Proven Safety):** Mạch điều khiển chân Driver Enable (DE) được kiểm chứng hình thức (SAT formal verification) và bổ sung trở pull-down $4.7\text{ k}\Omega$ vật lý, đảm bảo tuyệt đối không phát đè lên bus trong quá trình khởi động hoặc reset chip.
-- **Giao tiếp máy tính tốc độ cao:** Kết nối qua cổng USB Type-C, truyền luồng sự kiện (event stream) qua chuẩn USB CDC hoặc vận hành như một USB-RS485 adapter công nghiệp.
-- **Bộ nhớ Flash 8MB Quad-SPI:** Chip W25Q64JV tốc độ cao lưu trữ firmware, bitstream FPGA và dữ liệu log sự kiện.
-- **Cổng Debug CMSIS-DAP 10-pin:** Hỗ trợ nạp bitstream và gỡ lỗi firmware trực tiếp qua 2-wire JTAG (TCK + TMS).
-- **Bảo vệ toàn diện:** Chip ESD USBLC6-2SC6 trên đường USB Type-C, diode TVS SM712 chuyên dụng trên đường vi sai A/B, và cầu chì tự phục hồi PTC 500mA.
+- **Non-Intrusive RS485/Modbus Tap:** Connects passively in parallel to live RS-485 multi-drop buses without disrupting ongoing Master/Slave communication.
+- **Hardware $t_{1.5}$ and $t_{3.5}$ Framing on FPGA:** Accurately detects Modbus frame delimiters ($t_{3.5}$ silence) and inter-character gap violations ($t_{1.5}$) in dedicated hardware logic, completely immune to host OS scheduling jitter and USB buffering latencies.
+- **Microsecond-Precision Timestamps (40-bit):** Every wire character is tagged with an exact hardware timestamp down to $1\text{ }\mu\text{s}$ resolution, enabling true response-time measurements ($\text{SOF}_{\text{Response}} - \text{EOF}_{\text{Request}}$) of physical slave nodes.
+- **On-the-Fly CRC-16 Calculation:** Combinational parallel 8-bit CRC-16 Modbus hardware computation updated on every byte within a single 10 ns clock cycle.
+- **Formally Proven DE Safety (Lockout):** Transceiver Driver Enable (DE) logic is mathematically proven via Yosys SAT formal verification (`make prove-de`) to remain locked LOW in monitor mode across all possible flop states, backed by a physical $4.7\text{ k}\Omega$ pull-down resistor to guarantee zero bus disruption during MCU resets or power-on.
+- **High-Speed Computer Connectivity:** USB Type-C connection streaming structured 64-bit event words over USB CDC (or operating as a transparent USB-RS485 industrial adapter).
+- **8 MB Quad-SPI Flash:** On-board Winbond W25Q64JV high-speed SPI Flash for bitstream storage, firmware execution, and event logging.
+- **10-Pin CMSIS-DAP Debug Header:** Hardware flashing and firmware debugging via standard 2-wire JTAG (TCK + TMS).
+- **Comprehensive Electrical Protection:** USBLC6-2SC6 ESD protection on USB-C data lines, SM712 asymmetrical TVS diode clamp on RS-485 differential lines, and 500 mA resettable PTC fuse.
 
 ---
 
-## Thông Số Kỹ Thuật
+## Hardware Specifications
 
-| Hạng mục | Thông số chi tiết |
+| Item | Details |
 | :--- | :--- |
-| **Vi điều khiển chính (MCU + FPGA)** | AGM AG32VF303CCT6 (RISC-V RV32IMAFC @ 100MHz, 2K LUTs FPGA, 128KB SRAM, 256KB Flash) |
-| **Transceiver RS-485** | MAX3485 (hoặc tương thích chân, hoạt động ở điện áp logic 3.3V) |
-| **Bộ nhớ ngoài** | Winbond W25Q64JVSSIQ (8 MByte Quad-SPI Flash, 104MHz) |
-| **Điện áp hoạt động** | 5V DC từ cổng USB-C (Hạ áp 3.3V qua LDO AMS1117-3.3 dòng tải 1A) |
-| **Kích thước PCB** | $75\text{ mm} \times 50\text{ mm}$, bo tròn 4 góc bán kính $R = 3\text{ mm}$ |
-| **Quy chuẩn mạch in** | 2 lớp đồng (Top / Bottom), phôi FR-4 chuẩn công nghiệp |
-| **Cổng kết nối PC** | USB Type-C 16-pin (USB 2.0 Full-Speed 12 Mbps) |
-| **Cổng kết nối Bus RS-485** | Terminal block vặn ốc Phoenix MKDS 1,5/2-5,08 (khoảng cách chân 5.08mm) |
-| **Cổng nạp & Debug** | Chuẩn IDC 10-pin 2.54mm (hỗ trợ probe CMSIS-DAP / DAP-Link) |
-| **Bảo vệ mạch** | Cầu chì tự phục hồi PTC 500mA, TVS SM712 (RS-485), USBLC6-2SC6 (USB) |
+| **Main SoC (MCU + FPGA)** | AGM AG32VF303CCT6 (RISC-V RV32IMAFC @ 100 MHz, ~2K LUTs FPGA, 128 KB SRAM, 256 KB Flash) |
+| **RS-485 Transceiver** | MAX3485 (or pin-compatible transceiver, operating at 3.3V logic) |
+| **External Memory** | Winbond W25Q64JVSSIQ (8 MByte Quad-SPI Flash, up to 104 MHz) |
+| **Operating Voltage** | 5V DC via USB-C (Regulated to 3.3V via 1A AMS1117-3.3 LDO) |
+| **PCB Dimensions** | $75\text{ mm} \times 50\text{ mm}$, 4 rounded corners with $R = 3\text{ mm}$ |
+| **Board Stackup** | 2 Copper Layers (Top / Bottom), standard industrial FR-4 |
+| **Host Interface** | USB Type-C 16-pin (USB 2.0 Full-Speed 12 Mbps) |
+| **Bus Connector** | Phoenix Contact MKDS 1,5/2-5,08 screw terminal block (5.08 mm pitch) |
+| **Debug & Programming** | 10-pin 2.54 mm IDC header (supports CMSIS-DAP / DAP-Link probes) |
+| **Circuit Protection** | 500 mA PTC resettable fuse, SM712 TVS diode (RS-485), USBLC6-2SC6 (USB) |
 
 ---
 
-## Hướng Dẫn Đặt Gia Công Bo Mạch (JLCPCB / PCBWay)
+## PCB Fabrication Guide (JLCPCB / PCBWay)
 
-Toàn bộ file sản xuất đã được kiểm tra DRC 0 lỗi và đóng gói sẵn sàng gửi nhà máy tại:  
+All fabrication outputs are verified with 0 DRC errors and packaged ready for manufacturing:  
 📦 **[`hardware/rtutap/production/RTUtap_Gerber_v1.0.zip`](hardware/rtutap/production/RTUtap_Gerber_v1.0.zip)**
 
-### Bảng thông số khuyến nghị khi đặt mạch tại JLCPCB:
+### Recommended Parameters for JLCPCB Order:
 
-| Mục cài đặt | Giá trị chọn | Ghi chú |
+| Parameter | Selection | Notes |
 | :--- | :--- | :--- |
-| **Base Material** | FR-4 | Chuẩn thông dụng |
-| **Layers** | 2 Layers | 2 lớp đồng |
-| **Dimensions** | $75\text{ mm} \times 50\text{ mm}$ | Kích thước bo mạch |
-| **PCB Thickness** | 1.6 mm | Độ dày tiêu chuẩn |
-| **Copper Weight** | 1 oz (35 µm) | Trọng lượng đồng chuẩn |
-| **Track / Spacing** | Min 0.2mm (8mil) / 0.2mm | Mạch đã định tuyến đạt chuẩn |
-| **Hole Size** | Min 0.3mm (Via $0.6\text{ mm} / 0.3\text{ mm}$) | Lỗ via chuẩn |
-| **Solder Mask** | Green (hoặc màu tùy chọn) | Màu sơn phủ cách điện |
-| **Silkscreen** | White | Chữ in lụa trắng sắc nét |
-| **Surface Finish** | HASL with lead hoặc LeadFree HASL / ENIG | Mạ thiếc hoặc mạ vàng pad hàn |
+| **Base Material** | FR-4 | Standard TG130-140 |
+| **Layers** | 2 Layers | Top & Bottom copper |
+| **Dimensions** | $75\text{ mm} \times 50\text{ mm}$ | Board mechanical outline |
+| **PCB Thickness** | 1.6 mm | Standard thickness |
+| **Copper Weight** | 1 oz (35 µm) | Standard copper thickness |
+| **Track / Spacing** | Min 0.2 mm (8 mil) / 0.2 mm | DRC verified and clean |
+| **Hole Size** | Min 0.3 mm (Via $0.6\text{ mm} / 0.3\text{ mm}$) | Standard mechanical drill |
+| **Solder Mask** | Green (or preferred color) | Solder mask layer |
+| **Silkscreen** | White | Crisp legibility |
+| **Surface Finish** | HASL with lead, LeadFree HASL, or ENIG | Solder pad finish |
 
-Bạn có thể kéo thả trực tiếp file zip trên vào trang đặt hàng của **[JLCPCB](https://jlcpcb.com)**, **[PCBWay](https://www.pcbway.com)** hoặc kiểm tra trước trên **[Gerber-Viewer.com](https://gerber-viewer.com)**.
-
----
-
-## Thông Tin Chip AGM AG32 & Lưu Ý Linh Kiện Hàn (PCBA)
-
-- **Về dòng chip AG32:** Vi điều khiển AG32VF303CCT6 là sản phẩm của hãng AGM Micro (kết hợp lõi vi xử lý RISC-V và ma trận logic khả trình FPGA bên trong một khuôn đế bán dẫn). Chip tương thích footprint chuẩn LQFP-48.
-- **Lưu ý khi đặt dịch vụ SMT Assembly (PCBA):**
-  - Chip AGM AG32 thường thuộc danh mục **Consigned Parts** (linh kiện do khách hàng tự cung cấp/gửi đến kho JLCPCB/PCBWay hoặc mua thông qua đại lý linh kiện Trung Quốc như LCSC hoặc Taobao).
-  - Tất cả các linh kiện còn lại trong danh mục [BOM 43 linh kiện](hardware/rtutap/production/bom.csv) (điện trở, tụ điện gốm, thạch anh 8MHz, diode TVS, LDO, flash W25Q64JV, transceiver MAX3485) đều là linh kiện thông dụng sẵn có trong kho (Basic / Extended Library).
+You can drag and drop `RTUtap_Gerber_v1.0.zip` directly into the order page at **[JLCPCB](https://jlcpcb.com)**, **[PCBWay](https://www.pcbway.com)**, or preview layers at **[Gerber-Viewer.com](https://gerber-viewer.com)**.
 
 ---
 
-## Cấu Trúc Thư Mục Dự Án
+## AGM AG32 Chip Information & SMT Assembly Notes (PCBA)
+
+- **About the AG32 SoC:** The AG32VF303CCT6 is manufactured by AGM Micro, integrating a 32-bit RISC-V MCU and an FPGA fabric onto a single silicon die in an LQFP-48 package.
+- **SMT Assembly (PCBA) Considerations:**
+  - The AGM AG32 chip is typically classified as a **Consigned Part** at western-facing fab houses (JLCPCB/PCBWay allow customer-supplied components or sourcing via Asian distributors like LCSC or Taobao).
+  - All remaining components in the [43-component BOM](hardware/rtutap/production/bom.csv) (SMD 0402/0603/0805 resistors, capacitors, 8 MHz crystal, TVS diode, AMS1117-3.3, W25Q64JV, MAX3485) are standard library components readily available in basic/extended catalog stocks.
+
+---
+
+## Repository Structure
 
 ```text
 rtutap/
-├── .github/workflows/          # CI/CD tự động kiểm thử RTL, Host tool và KiCad DRC/ERC
-├── docs/                       # Tài liệu thiết kế hệ thống, đo kiểm và đặc tả
-│   ├── SPEC.md                 # Đặc tả kỹ thuật toàn diện của dự án
-│   ├── technical_overview.md   # Báo cáo kỹ thuật chi tiết (đo Saleae, formal proof, SoC arch)
-│   ├── ag32_devkit_netlist.md  # Bảng tra cứu netlist thực tế từ AGM AG32 Dev-Kit
-│   └── bench/                  # Tập dữ liệu CSV thu thập từ Saleae Logic Analyzer (16 MS/s)
-├── hardware/                   # THIẾT KẾ PHẦN CỨNG (KiCad 10)
+├── .github/workflows/          # Automated CI/CD for RTL lint/sim, host pytest, and KiCad ERC/DRC
+├── docs/                       # Technical specifications, register maps, and measurement logs
+│   ├── SPEC.md                 # Project system specification v1.1
+│   ├── technical_overview.md   # Deep technical overview (Saleae captures, formal proof, SoC architecture)
+│   ├── ag32_devkit_netlist.md  # Reverse-engineered netlist reference from physical AGM AG32 dev-kit
+│   └── bench/                  # Logic analyzer CSV datasets (16 MS/s)
+├── hardware/                   # HARDWARE DESIGN (KiCad 10)
 │   └── rtutap/
-│       ├── rtutap.kicad_pro    # File dự án KiCad
-│       ├── rtutap.kicad_sch    # Sơ đồ nguyên lý Schematic
-│       ├── rtutap.kicad_pcb    # Layout mạch in PCB (100% routed, 0 lỗi DRC)
-│       ├── libs/               # Thư viện symbol custom cho AG32VF103
-│       ├── production/         # Trọn bộ Gerber, Drill và bom.csv xuất xưởng
+│       ├── rtutap.kicad_pro    # KiCad project configuration
+│       ├── rtutap.kicad_sch    # Schematic design
+│       ├── rtutap.kicad_pcb    # PCB layout (100% routed, 0 physical DRC errors)
+│       ├── libs/               # Custom symbol library for AG32VF103
+│       ├── production/         # Complete manufacturing packages
 │       │   ├── RTUtap_Gerber_v1.0.zip
-│       │   ├── bom.csv
-│       │   └── gerber/         # 13 file lớp đồng, mặt nạ, in lụa, phay và lỗ khoan
-│       ├── rtutap_iso_3d.png   # Ảnh render 3D góc nghiêng
-│       └── rtutap_top_3d.png   # Ảnh render 3D mặt trên
-├── host/                       # Phần mềm máy tính Python (CLI rtutap, Modbus decoder, unit tests)
-├── platform/ag32/              # Mã nguồn nhúng cho vi điều khiển AG32 (TinyUSB CDC, wrapper APB)
-├── rtl/                        # Mã nguồn Verilog-2005 của lõi FPGA rtutap_core (baud, crc, fifo...)
-├── scripts/                    # Scripts tự động hóa đo kiểm, quét baudrate và phân tích logic
-├── tb/                         # Bộ kiểm thử mô phỏng 204 test cases (cocotb + Verilator)
-├── tools/esp32_modbus_slave/   # Thiết bị phát traffic Modbus giả lập trên ESP32 để soak test
-├── LICENSE                     # Giấy phép nguồn mở MIT
-├── Makefile                    # Makefile điều phối lint, test, formal proof
-└── README.md                   # Tài liệu giới thiệu chính của repo
+│       │   ├── bom.csv         # Bill of Materials (43 components)
+│       │   └── gerber/         # 13 standard RS-274X and Excellon drill files
+│       ├── rtutap_iso_3d.png   # Isometric 3D raytracing render
+│       └── rtutap_top_3d.png   # Top-view 3D raytracing render
+├── host/                       # Python host package (rtutap CLI, Modbus decoder, unit tests)
+├── platform/ag32/              # Embedded firmware for AG32 MCU (TinyUSB CDC, APB wrapper)
+├── rtl/                        # Synthesizable Verilog-2005 FPGA core (baud_gen, auto_de, crc16, fifo...)
+├── scripts/                    # Automated testing, synthesis reporting, and bench analysis scripts
+├── tb/                         # Simulation testbenches with 204 test cases (cocotb + Verilator)
+├── tools/esp32_modbus_slave/   # ESP32 traffic generator & fault-injection slave simulator
+├── LICENSE                     # MIT Open-Source License
+├── Makefile                    # Makefile driving lint, simulation, SAT proofs, and test targets
+└── README.md                   # Main repository overview
 ```
 
 ---
 
-## Tài Liệu Tham Khảo Kỹ Thuật
+## Technical Documentation Links
 
-- **[Tài liệu phân tích kỹ thuật chuyên sâu](docs/technical_overview.md):** Tổng hợp kiến trúc bus nội bộ, bảng đo đạc thực tế từ máy phân tích logic Saleae, và kết quả kiểm thử mutation testing 100% kill rate (591/591 mutants).
-- **[Đặc tả kỹ thuật hệ thống (docs/SPEC.md)](docs/SPEC.md):** Tài liệu đặc tả đầy đủ kiến trúc RTL, các thanh ghi APB và giao thức USB CDC.
-- **[Hướng dẫn mở dự án KiCad (hardware/rtutap/README.md)](hardware/rtutap/README.md):** Hướng dẫn mở dự án trên KiCad 10, cấu hình thư viện và phân bổ chân linh kiện.
-- **[Dữ liệu đo thông mạch kit AG32 (docs/ag32_devkit_netlist.md)](docs/ag32_devkit_netlist.md):** Bảng netlist reverse-engineer từ kit AGM AG32 thực tế.
+- **[Deep Technical Overview (docs/technical_overview.md)](docs/technical_overview.md):** Detailed system architecture, bench test figures from Saleae logic analyzer, and 100% mutation test results (591/591 mutants killed).
+- **[System Specification (docs/SPEC.md)](docs/SPEC.md):** Complete specifications for RTL modules, APB register maps, and USB protocol.
+- **[KiCad Hardware Design Guide (hardware/rtutap/README.md)](hardware/rtutap/README.md):** Detailed walkthrough of KiCad 10 setup, pin allocation, and PCB design constraints.
+- **[AG32 Dev-Kit Netlist Reference (docs/ag32_devkit_netlist.md)](docs/ag32_devkit_netlist.md):** Hardware netlist verified via continuity testing on physical AGM AG32 dev-kits.
 
 ---
 
-## Giấy Phép (License)
+## License
 
-Dự án được phát hành theo giấy phép mã nguồn mở **[MIT License](LICENSE)** — Xem chi tiết tại file `LICENSE`.
+This project is licensed under the **[MIT License](LICENSE)** — see the `LICENSE` file for details.
